@@ -158,10 +158,10 @@ class SegmentRegistryTest {
     }
 
     @Test
-    fun `test scheme accepts five digit counties`() = runBlocking {
+    fun `test scheme accepts seven digit counties`() = runBlocking {
         val test = SegmentRegistry.v1(NumberingScheme.Test)
 
-        assertThat(test[V1Kinds.COUNTY]!!.decode(JsonPrimitive("10001")).isRight()).isTrue()
+        assertThat(test[V1Kinds.COUNTY]!!.decode(JsonPrimitive("1000002")).isRight()).isTrue()
         assertThat(test[V1Kinds.COUNTY]!!.decode(JsonPrimitive("100")).isLeft()).isTrue()
     }
 

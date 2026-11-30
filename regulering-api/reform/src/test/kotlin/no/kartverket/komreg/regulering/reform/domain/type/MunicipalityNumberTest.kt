@@ -24,10 +24,10 @@ class MunicipalityNumberTest {
     }
 
     @Test
-    fun `test scheme accepts both 4 and 7 digits`() = with(NumberingScheme.Test) {
+    fun `test scheme accepts both 4 and 9 digits`() = with(NumberingScheme.Test) {
         assertThat(MunicipalityNumber("0301").value).isEqualTo("0301")
-        val number = MunicipalityNumber("1000101")
-        assertThat(number.county.value).isEqualTo("10001")
+        val number = MunicipalityNumber("100000201")
+        assertThat(number.county.value).isEqualTo("1000002")
         assertThat(number.serial.value).isEqualTo("01")
         assertFailsWith<IllegalArgumentException> { MunicipalityNumber("100001") }
         assertFailsWith<IllegalArgumentException> { MunicipalityNumber("10001001") }
@@ -41,7 +41,7 @@ class MunicipalityNumberTest {
 
     @Test
     fun `round trips through serializers in both schemes`() {
-        for ((scheme, raw) in listOf(NumberingScheme.Production to "0301", NumberingScheme.Test to "1000101")) {
+        for ((scheme, raw) in listOf(NumberingScheme.Production to "0301", NumberingScheme.Test to "100000201")) {
             val number = with(scheme) { MunicipalityNumber(raw) }
             val serializer = MunicipalityNumber.Serializer(scheme)
             val encoded = Json.encodeToString(serializer, number)
