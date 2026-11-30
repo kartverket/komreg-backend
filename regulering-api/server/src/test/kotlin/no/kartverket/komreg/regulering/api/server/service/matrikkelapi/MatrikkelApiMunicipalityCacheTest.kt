@@ -146,10 +146,10 @@ class MatrikkelApiMunicipalityCacheTest {
     }
 
     @Test
-    fun `testfylker med fem sifre splittes på de to siste sifrene`() {
-        val source = FakeSource(municipalities = listOf(wsKommune(7, "1000012")))
+    fun `testfylker med ni sifre splittes på de to siste sifrene`() {
+        val source = FakeSource(municipalities = listOf(wsKommune(7, "100000012")))
         val kommune = cache(source, NumberingScheme.Test).findAlleKommuner().single()
-        assertThat(kommune.kommunenummer.fylkesnummer.value).isEqualTo(10000)
+        assertThat(kommune.kommunenummer.fylkesnummer.value).isEqualTo(1000000)
         assertThat(kommune.kommunenummer.lopenummer.value).isEqualTo(12.toByte())
     }
 
