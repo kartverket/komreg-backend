@@ -92,7 +92,8 @@ Sentrale klasser:
 - `IdentTransformer` — selve omnummereringsalgoritmen
 - `Transformer.transform()` — orkestrerer hele flyten: source → transform → storage → sink
 
-`ReformOp` og `ReformClaims` beskriver og validerer reglene i en regulering. En bro (se
+`ReformOp` og `ReformClaims` beskriver og validerer reglene i en regulering. Reform-spec-formatet, segmentregisteret
+og domene-/datareglene ligger også her, i pakkene `no.kartverket.komreg.regulering.reform`. En bro (se
 [regulering-mapping](#regulering-mapping)) oversetter regler som DTO-en kan uttrykke, til en `Regulering`-DTO.
 Selve kjøringen gjøres av `IdentTransformer`, ikke av `ReformOp`. Se [reform-op.md](reform-op.md) for operasjonene,
 broens begrensninger og hvorfor samme regler ikke betyr samme kjøring.
@@ -132,20 +133,17 @@ avviser regler DTO-en ikke kan uttrykke, og sjekker at DTO-en gir samme `ReformO
 
 ### regulering-api
 
-`regulering-api` eier reform-specen og har egen database og egen Ktor-applikasjon. Frontend snakker bare med den.
-Den består av to moduler:
+`regulering-api` har egen database og egen Ktor-applikasjon. Frontend snakker bare med den.
 
 | modul | ansvar |
 |---|---|
-| `:regulering-api:reform` | Ren Kotlin uten Ktor og jOOQ. Domenetyper (`CountyNumber`, `MunicipalityNumber` og så videre), `ReformSpec`, `SegmentRegistry`, `resolve`, domeneregler og dataregler. |
 | `:regulering-api:server` | Endepunkter, lagring av spec (Flyway, R2DBC og jOOQ), `ReformSpecService` som kjører kjeden, og `MatrikkelApiMunicipalityCache`, som henter fylker og kommuner fra Matrikkel API og implementerer `KommuneService`. |
 
 ```mermaid
 graph LR
-    ras["regulering-api:server"] --> rar["regulering-api:reform"]
+    ras["regulering-api:server"] --> transformation["lib:transformation"]
     ras --> mapping["lib:regulering-mapping"]
     ras --> client["lib:matrikkelapi-client"]
-    rar --> transformation["lib:transformation"]
     mapping --> transformation
     mapping --> dto["lib:regulering-dto"]
     transformation --> coreapi["lib:core-api"]

@@ -37,10 +37,10 @@ som sendes til frontend, på et sted i specen.
 
 | regelen gjelder | steg | kode |
 |---|---|---|
-| Det som kan sjekkes ved å lese specen alene: form, segmenter, kontekster, `KeptAndConsumed` | `format` | `:regulering-api:reform`, pakken `format` |
+| Det som kan sjekkes ved å lese specen alene: form, segmenter, kontekster, `KeptAndConsumed` | `format` | `:lib:transformation`, pakken `format` |
 | Operasjoner som motsier hverandre | `konflikt` | `ReformClaims` i `:lib:transformation` |
-| Hva sinken for hver identtype kan gjennomføre | `domene` | `:regulering-api:reform`, pakken `rules` |
-| Hva som finnes i matrikkelen (bare fylker og kommuner) | `data` | `:regulering-api:reform`, pakken `rules`, med `KommuneService` |
+| Hva sinken for hver identtype kan gjennomføre | `domene` | `:lib:transformation`, pakken `rules` |
+| Hva som finnes i matrikkelen (bare fylker og kommuner) | `data` | `:lib:transformation`, pakken `rules`, med `KommuneService` |
 | Hva DTO-en og den eksisterende kjøringen kan uttrykke | `bro` | `toReguleringDTO` i `:lib:regulering-mapping` |
 
 En ny regel plasseres i det første steget som har informasjonen den trenger. Broen avviser mye av det samme som

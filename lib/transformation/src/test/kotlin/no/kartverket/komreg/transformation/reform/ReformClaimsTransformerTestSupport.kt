@@ -111,7 +111,7 @@ import java.util.Base64
  * `LegacyTransformEntityTest` heter `ReformClaimsTransformerEntityTest`. Legacy-testene brukte mockk for
  * `IdGeneratorManager`. Her brukes en enkel `idFor`-lambda, siden bare identtypen og ID-verdien er relevant.
  *
- * Testene krever `testImplementation(project(":regulering-api:regulering-api-reform"))` i `lib/transformation`.
+ * ReformSpec-typene ligger i samme modul som testene.
  * Modulen har `lib:transformation` som `api`-avhengighet, men syklusen går bare mellom test og main, så Gradle
  * godtar den.
  */
