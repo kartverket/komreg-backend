@@ -14,6 +14,10 @@ import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.path
 import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import no.kartverket.komreg.integration.DatabaseDiagnostics
+import no.kartverket.komreg.integration.OracleLogin
 import no.kartverket.komreg.integration.SchemaManager
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.ReguleringRepo
@@ -107,7 +111,30 @@ fun Application.module() {
         json(jsonSerializer)
     }
 
-    internalRoutes(metricsRegistry)
+    val diagnostics = DatabaseDiagnostics(
+        komregDataSource = komregDbPool,
+        matrikkelJdbcUrl = env["DB_MATRIKKEL_JDBC_URL"],
+        oracleLogins = {
+            listOf(
+                OracleLogin("mottaker", env[mottakerUsername], env[mottakerPassword]),
+                OracleLogin("backing", env["DB_MATRIKKEL_BACKING_USERNAME"], env["DB_MATRIKKEL_BACKING_PASSWORD"]),
+                OracleLogin("system", env["DB_MATRIKKEL_SYSTEM_USERNAME"], env["DB_MATRIKKEL_SYSTEM_PASSWORD"]),
+            )
+        },
+        mottakerIDb = { kjoringRepo.hentMottakerSkjema().mottaker.toString() },
+        mottakerIBruk = { mottakerUsername?.removeSuffix("_USERNAME") },
+    )
+
+    launch(Dispatchers.IO) {
+        val report = diagnostics.run()
+        if (report.ok) {
+            logger.info(report.toLogString())
+        } else {
+            logger.warn(report.toLogString())
+        }
+    }
+
+    internalRoutes(metricsRegistry, diagnostics)
     reguleringRoutes(reguleringService, reguleringsRepo)
     kjoringroutes(transformationRepo, kjoringRepo, tilbakeføringsstatusRepo, reguleringService, komregDbPool)
     stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo)

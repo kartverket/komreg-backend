@@ -313,4 +313,4 @@ matrikkel-komreg-implementasjonene (sources og sinks).
 | Skjema      | `POST /skjema`                                          | Velg mottakerskjema                |
 | Grunndata   | `GET /fylker`, `GET /kommuner`                          | Oppslag av fylke-/kommunedata (via SPI) |
 | Stedsnavn   | `GET /stedsnavn/json/{kjoring}`                         | Eksport til SSR-format             |
-| Intern      | `GET /actuator/health`, `GET /actuator/metrics`         | Helsesjekk og Prometheus-metrikker |
+| Intern      | `GET /actuator/health`, `GET /actuator/metrics`, `GET /internal/database-status` | Helsesjekk, Prometheus-metrikker og databasediagnostikk |
