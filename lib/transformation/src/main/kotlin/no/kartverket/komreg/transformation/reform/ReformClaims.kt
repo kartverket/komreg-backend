@@ -12,14 +12,15 @@ import no.kartverket.komreg.transformation.reform.ReformOp.SourceOp
 
 sealed interface ReformErr {
     val message: String
+    val ops: List<ReformOp>
 
     /** Samme kilde har flere regler. */
-    data class Diverges(val source: Ident.NonEmpty, val ops: List<SourceOp>) : ReformErr {
+    data class Diverges(val source: Ident.NonEmpty, override val ops: List<SourceOp>) : ReformErr {
         override val message get() = "Kilden $source har flere regler: $ops"
     }
 
     /** Et eksklusivt mål har flere eiere. */
-    data class Conflict(val target: Ident.NonEmpty, val ops: List<ReformOp>) : ReformErr {
+    data class Conflict(val target: Ident.NonEmpty, override val ops: List<ReformOp>) : ReformErr {
         override val message get() = "Målet $target eies av flere regler: $ops"
     }
 
@@ -30,17 +31,23 @@ sealed interface ReformErr {
         val targetOps: List<ReformOp>,
     ) : ReformErr {
         override val message get() = "Nøkkelen $key er både kilde i $sourceOps og mål i $targetOps"
+        override val ops: List<ReformOp>
+            get() = sourceOps + targetOps
     }
 
     /** [Derive.from] er et eksklusivt mål (også sitt eget), og finnes dermed ikke før reformen. */
     data class DeriveFromTarget(val derive: Derive, val targetOps: List<ReformOp>) : ReformErr {
         override val message get() = "Avledningen $derive er fra ${derive.from}, som er mål i $targetOps"
+        override val ops: List<ReformOp>
+            get() = listOf(derive) + targetOps
     }
 
     /** [Derive.from] og [Derive.target] har ulik identtype. */
     data class DeriveTypeMismatch(val derive: Derive) : ReformErr {
         override val message get() =
             "Avledningen $derive har ulik identtype på kilde (${derive.from.type}) og mål (${derive.target.type})"
+        override val ops: List<ReformOp>
+            get() = listOf(derive)
     }
 
     /** Et mål ligger under en kilde, og ville dermed selv blitt flyttet/utgått. */
@@ -51,6 +58,8 @@ sealed interface ReformErr {
         val sourceOps: List<SourceOp>,
     ) : ReformErr {
         override val message get() = "Målet $target i $targetOp ligger under kilden $source i $sourceOps"
+        override val ops: List<ReformOp>
+            get() = sourceOps + targetOp
     }
 
     /**
@@ -63,6 +72,8 @@ sealed interface ReformErr {
         val createOp: ReformOp,
     ) : ReformErr {
         override val message get() = "Kilden $source i $sourceOp ligger under $createdTarget, som opprettes av $createOp"
+        override val ops: List<ReformOp>
+            get() = listOf(sourceOp, createOp)
     }
 }
 
