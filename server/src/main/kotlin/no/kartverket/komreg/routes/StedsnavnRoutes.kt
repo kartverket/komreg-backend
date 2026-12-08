@@ -5,6 +5,7 @@ import io.ktor.server.application.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import no.kartverket.komreg.KrAppBootContextImpl
+import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TransformationRepo
@@ -13,9 +14,10 @@ import no.kartverket.komreg.services.StedsnavnService
 fun Application.stedsnavnRoutes(
     reguleringRepo: ReguleringRepo,
     kjoringRepo: KjoringRepo,
-    transformationRepo: TransformationRepo
+    transformationRepo: TransformationRepo,
+    segmentRegistry: SegmentRegistry,
 ) {
-    val stedsnavnService = StedsnavnService(reguleringRepo, kjoringRepo, transformationRepo)
+    val stedsnavnService = StedsnavnService(reguleringRepo, kjoringRepo, transformationRepo, segmentRegistry)
 
     routing {
         get("/stedsnavn/json/{kjoring}") {

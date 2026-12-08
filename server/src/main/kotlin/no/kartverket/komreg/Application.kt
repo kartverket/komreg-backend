@@ -150,7 +150,7 @@ fun Application.module() {
         reguleringService, komregDbPool, segmentRegistry
     )
 
-    stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo)
+    stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo, segmentRegistry)
 
     enableFagLogging(komregDbPool)
 }
