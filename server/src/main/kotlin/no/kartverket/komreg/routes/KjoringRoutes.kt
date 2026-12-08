@@ -4,12 +4,16 @@ import arrow.core.getOrElse
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.NotFoundException
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
+import io.ktor.server.request.receive
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import no.kartverket.komreg.KjoringContextImpl
@@ -28,6 +32,7 @@ import no.kartverket.komreg.transformation.reform.ReformClaimsTransformer
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.sql.SQLException
+import java.util.UUID
 import javax.sql.DataSource
 
 fun Application.kjoringroutes(
@@ -35,6 +40,7 @@ fun Application.kjoringroutes(
     kjoringRepo: KjoringRepo,
     tilbakeføringsstatusRepo: TilbakeføringsstatusRepo,
     reguleringsService: ReguleringService,
+    reguleringRepo: ReguleringRepo,
     komregDataSource: DataSource,
     segmentRegistry: SegmentRegistry,
 ) {
@@ -131,6 +137,98 @@ fun Application.kjoringroutes(
                 }
             }
         }
+        // Lagrer en ReformSpec og starter en kjøring av den. Spesifikasjonen valideres før den lagres.
+        // Avviser med 409 med den lagrede regulerings id hvis kjøringen ikke kunne startes.
+        route("/run") {
+            post {
+                try {
+                    val spec = try {
+                        call.receive<ReformSpec>()
+                    } catch (e: Exception) {
+                        val arsak = when (e) {
+                            is BadRequestException -> e.cause?.message ?: e.message
+                            is ContentTransformationException -> e.message
+                            else -> throw e
+                        }
+                        logger.warn("Ugyldig ReformSpec: $arsak")
+                        call.respond(HttpStatusCode.BadRequest, "Ugyldig ReformSpec: $arsak")
+                        return@post
+                    }
+
+                    val claims = spec.compile(segmentRegistry).getOrElse { feil ->
+                        logger.warn(
+                            "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message }
+                        )
+                        call.respond(HttpStatusCode.UnprocessableEntity,
+                            "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
+                        return@post
+                    }
+
+                    val regId = UUID.randomUUID().toString()
+                    if (!reguleringRepo.insertReformSpec(regId, spec)) {
+                        call.respond(HttpStatusCode.InternalServerError, "Reform spec could not be created")
+                        return@post
+                    }
+
+                    // Låsen i databasen gjør sjekken og opprettelsen av kjøringen atomisk, også på tvers av instanser
+                    val kjoringId = try {
+                        kjoringRepo.medLaasForNyKjoring {
+                            if (kjoringRepo.harAktivKjoring()) {
+                                null
+                            } else {
+                                kjoringRepo.insertAndRetrieveKjoringId(regId)
+                                    ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error("Kunne ikke opprette kjøring for regId: $regId", e)
+                        call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
+                        return@post
+                    }
+                    if (kjoringId == null) {
+                        logger.warn("Avviste ny kjøring. Reguleringen er lagret: $regId")
+                        call.respond(HttpStatusCode.Conflict, IkkeStartetKjoringDTO(regId))
+                        return@post
+                    }
+
+                    try {
+                        transformEntities(
+                            spec.navn,
+                            spec.ikrafttredelse,
+                            ReformClaimsTransformer(claims),
+                            KjoringContextImpl(kjoringId, komregDataSource),
+                            transformationRepo,
+                            kjoringRepo,
+                            tilbakeføringsstatusRepo,
+                            true,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        try {
+                            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
+                        } catch (revertFeil: Exception) {
+                            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
+                            e.addSuppressed(revertFeil)
+                        }
+                        throw e
+                    }
+
+                    logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
+                    call.respond(HttpStatusCode.OK, StartetKjoringDTO(kjoringId = kjoringId, reguleringId = regId))
+                } catch (e: SQLException) {
+                    logger.error("SQL exception", e)
+                    call.respond(HttpStatusCode.InternalServerError, "SQL exception: ${e.message}")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.error("Unexpected exception", e)
+                    call.respond(HttpStatusCode.InternalServerError, "Internal server error: ${e.message}")
+                }
+            }
+        }
         route("/skjema") {
             post {
                 try {
@@ -171,4 +269,12 @@ fun Application.kjoringroutes(
 @Serializable
 data class MottakerDTO(
     val mottaker: Mottaker
+)
+@Serializable
+data class IkkeStartetKjoringDTO(val reguleringId: String)
+
+@Serializable
+data class StartetKjoringDTO(
+    val kjoringId: Int,
+    val reguleringId: String,
 )
