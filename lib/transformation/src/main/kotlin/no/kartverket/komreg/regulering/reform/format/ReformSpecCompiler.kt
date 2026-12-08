@@ -15,20 +15,31 @@ import no.kartverket.komreg.transformation.reform.ReformOp
 sealed interface CompileErr {
     val message: String
 
+    /** Stabil feilkode, brukt av klienter. */
+    val code: String
+
+    val hint: String? get() = null
+
     data class Format(val err: FormatErr) : CompileErr {
         override val message get() = err.message
+        override val code get() = err.code
     }
 
     data class Claims(val err: ReformErr, val paths: List<JsonPath>) : CompileErr {
         override val message get() = err.message
+        override val code get() = err::class.simpleName!!
     }
 
     data class Domain(val err: DomainErr, val paths: List<JsonPath>) : CompileErr {
         override val message get() = err.message
+        override val code get() = err.rule
+        override val hint get() = err.hint
     }
 
     data class Data(val err: DataErr, val paths: List<JsonPath>) : CompileErr {
         override val message get() = err.message
+        override val code get() = err.rule
+        override val hint get() = err.hint
     }
 }
 
@@ -45,13 +56,12 @@ suspend fun ReformSpec.compile(
     val resolved = resolve(registry).mapLeft { errs -> errs.map { CompileErr.Format(it) } }.bind()
     fun paths(ops: List<ReformOp>): List<JsonPath> = ops.mapNotNull(resolved.origins::get).flatten().distinct()
 
-    ReformClaims.validate(resolved.ops)
+    val claims = ReformClaims.validate(resolved.ops)
         .mapLeft { errs -> errs.map { err -> CompileErr.Claims(err, paths(err.ops)) } }
         .bind()
-        .apply {
-            validateDomain(registry).mapLeft { errs -> errs.map { err -> CompileErr.Domain(err, paths(err.ops)) } }.bind()
-            if (kommuneService != null) {
-                validateData(kommuneService).mapLeft { errs -> errs.map { err -> CompileErr.Data(err, paths(err.ops)) } }.bind()
-            }
-        }
+    claims.validateDomain(registry).mapLeft { errs -> errs.map { err -> CompileErr.Domain(err, paths(err.ops)) } }.bind()
+    if (kommuneService != null) {
+        claims.validateData(kommuneService).mapLeft { errs -> errs.map { err -> CompileErr.Data(err, paths(err.ops)) } }.bind()
+    }
+    claims
 }

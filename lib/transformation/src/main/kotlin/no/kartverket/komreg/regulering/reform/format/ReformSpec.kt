@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import no.kartverket.komreg.routes.Regulering
 
 /**
  * En reform slik frontend skriver og lagrer den. Speiler JSON-formatet 1:1. Segmentverdier og payload tolkes
@@ -19,10 +20,10 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 @Serializable
 data class ReformSpec(
-    val navn: String,
-    val ikrafttredelse: LocalDate,
+    override val navn: String,
+    override val ikrafttredelse: LocalDate,
     val operasjoner: List<OpSpec>,
-)
+) : Regulering
 
 /** En node i reformtreet. Barn ligger alltid i `then`, og er relative til nøkkelen til noden. */
 @Serializable

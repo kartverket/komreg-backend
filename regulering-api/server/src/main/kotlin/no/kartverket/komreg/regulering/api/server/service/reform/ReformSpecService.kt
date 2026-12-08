@@ -3,6 +3,7 @@ package no.kartverket.komreg.regulering.api.server.service.reform
 import arrow.core.Either
 import arrow.core.EitherNel
 import arrow.core.NonEmptyList
+import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.raise.either
 import arrow.core.right
@@ -10,21 +11,18 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import no.kartverket.komreg.integration.spi.Ident
 import no.kartverket.komreg.integration.spi.KommuneService
+import no.kartverket.komreg.regulering.reform.format.CompileErr
 import no.kartverket.komreg.regulering.reform.format.FormatErr
 import no.kartverket.komreg.regulering.reform.format.JsonPath
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.regulering.reform.format.Resolved
 import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
+import no.kartverket.komreg.regulering.reform.format.compile
 import no.kartverket.komreg.regulering.reform.format.resolve
-import no.kartverket.komreg.regulering.reform.rules.DataErr
-import no.kartverket.komreg.regulering.reform.rules.DomainErr
-import no.kartverket.komreg.regulering.reform.rules.validateData
-import no.kartverket.komreg.regulering.reform.rules.validateDomain
 import no.kartverket.komreg.routes.LegacyRegulering
 import no.kartverket.komreg.routes.Umappbar
 import no.kartverket.komreg.routes.toReguleringDTO
 import no.kartverket.komreg.transformation.reform.ReformClaims
-import no.kartverket.komreg.transformation.reform.ReformErr
 import no.kartverket.komreg.transformation.reform.ReformOp
 
 /**
@@ -44,34 +42,25 @@ class ReformSpecService(
     suspend fun validate(spec: ReformSpec): List<ReformFeil> =
         derive(VALIDATION_ID, spec).fold({ it.toList() }, { emptyList() })
 
+    /** Som [validate], men uten DTO-steget. */
     suspend fun validateNonDto(spec: ReformSpec): List<ReformFeil> =
-        validateData(spec).leftOrNull() ?:  emptyList()
-
-    suspend fun resolveOps(spec: ReformSpec): EitherNel<ReformFeil, Resolved> = either {
-        val (resolved, _) = validateData(spec).bind()
-        resolved
-    }
+        compile(spec).fold({ it.toList() }, { emptyList() })
 
     /** Den avledede [LegacyRegulering] med [id] som DTO-id, eller feilene fra det første steget som feiler. */
     suspend fun regulering(id: Int, spec: ReformSpec): Either<NonEmptyList<ReformFeil>, LegacyRegulering> =
         derive(id.toString(), spec)
 
     private suspend fun derive(id: String, spec: ReformSpec): Either<NonEmptyList<ReformFeil>, LegacyRegulering> = either {
-        val (resolved, claims) = validateData(spec).bind()
-        claims.toReguleringDTO(id, spec.navn, spec.ikrafttredelse, kommuneService)
-            .mapLeft { errs -> errs.map { it.toFeil(resolved) } }
-            .bind()
+        val claims = compile(spec).bind()
+        claims.toReguleringDTO(id, spec.navn, spec.ikrafttredelse, kommuneService).getOrElse { errs ->
+            // resolve er ren og lyktes allerede i compile, så stiene slås opp først når DTO-steget feiler
+            val resolved = spec.resolve(registry).mapLeft { it.map { err -> CompileErr.Format(err).toFeil() } }.bind()
+            raise(errs.map { it.toFeil(resolved) })
+        }
     }
 
-    private suspend fun validateData(
-        spec: ReformSpec
-    ): EitherNel<ReformFeil, Pair<Resolved, ReformClaims>> = either {
-        val resolved = spec.resolve(registry).mapLeft { errs -> errs.map { it.toFeil() } }.bind()
-        val claims = ReformClaims.validate(resolved.ops).mapLeft { errs -> errs.map { it.toFeil(resolved) } }.bind()
-        claims.validateDomain(registry).mapLeft { errs -> errs.map { it.toFeil(resolved) } }.bind()
-        claims.validateData(dataKommuneService).mapLeft { errs -> errs.map { it.toFeil(resolved) } }.bind()
-        return Pair(resolved, claims).right()
-    }
+    private suspend fun compile(spec: ReformSpec): EitherNel<ReformFeil, ReformClaims> =
+        spec.compile(registry, dataKommuneService).mapLeft { errs -> errs.map { it.toFeil() } }
 
     private companion object {
         const val VALIDATION_ID = "validering"
@@ -100,35 +89,30 @@ private fun Exception.toFormFeil(): ReformFeil {
     )
 }
 
-private fun FormatErr.toFeil() = ReformFeil(
-    sti = path.value,
-    steg = ReformSteg.FORMAT,
+private fun CompileErr.toFeil(): ReformFeil = when (this) {
+    is CompileErr.Format -> {
+        val format = err
+        ReformFeil(
+            sti = format.path.value,
+            steg = ReformSteg.FORMAT,
+            kode = code,
+            melding = message,
+            flereSti = if (format is FormatErr.KeptAndConsumed) listOf(format.sourcePath.value) else emptyList(),
+        )
+    }
+    is CompileErr.Claims -> feil(ReformSteg.KONFLIKT, paths)
+    is CompileErr.Domain -> feil(ReformSteg.DOMENE, paths)
+    is CompileErr.Data -> feil(ReformSteg.DATA, paths)
+}
+
+private fun CompileErr.feil(steg: String, paths: List<JsonPath>) = ReformFeil(
+    sti = paths.firstOrNull()?.value ?: JsonPath.Root.value,
+    steg = steg,
     kode = code,
     melding = message,
-    flereSti = if (this is FormatErr.KeptAndConsumed) listOf(sourcePath.value) else emptyList(),
+    hint = hint,
+    flereSti = paths.drop(1).map { it.value },
 )
-
-private fun ReformErr.toFeil(resolved: Resolved) = resolved.feil(
-    steg = ReformSteg.KONFLIKT,
-    kode = this::class.simpleName!!,
-    melding = message,
-    hint = null,
-    ops = when (this) {
-        is ReformErr.Diverges -> ops
-        is ReformErr.Conflict -> ops
-        is ReformErr.SourceIsTarget -> sourceOps + targetOps
-        is ReformErr.DeriveFromTarget -> listOf(derive) + targetOps
-        is ReformErr.DeriveTypeMismatch -> listOf(derive)
-        is ReformErr.TargetUnderSource -> listOf(targetOp) + sourceOps
-        is ReformErr.SourceUnderCreatedTarget -> listOf(sourceOp, createOp)
-    },
-)
-
-private fun DomainErr.toFeil(resolved: Resolved) =
-    resolved.feil(ReformSteg.DOMENE, rule, message, hint, ops)
-
-private fun DataErr.toFeil(resolved: Resolved) =
-    resolved.feil(ReformSteg.DATA, rule, message, hint, ops)
 
 private fun Umappbar.toFeil(resolved: Resolved) = resolved.feil(
     steg = ReformSteg.BRO,

@@ -15,13 +15,15 @@ import kotlinx.serialization.json.Json
 import no.kartverket.komreg.KjoringContextImpl
 import no.kartverket.komreg.exceptions.MissingPathVariableException
 import no.kartverket.komreg.exceptions.ReguleringAlreadyFinishedException
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
+import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
+import no.kartverket.komreg.regulering.reform.format.compile
 import no.kartverket.komreg.repositories.*
 import no.kartverket.komreg.services.ReguleringService
 import no.kartverket.komreg.services.transformEntities
 import no.kartverket.komreg.transformation.IdentTransformer
 import no.kartverket.komreg.transformation.LegacyIdentTransformer
 import no.kartverket.komreg.transformation.mapInput
-import no.kartverket.komreg.transformation.reform.ReformClaims
 import no.kartverket.komreg.transformation.reform.ReformClaimsTransformer
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -34,6 +36,7 @@ fun Application.kjoringroutes(
     tilbakeføringsstatusRepo: TilbakeføringsstatusRepo,
     reguleringsService: ReguleringService,
     komregDataSource: DataSource,
+    segmentRegistry: SegmentRegistry,
 ) {
     val logger: Logger = LoggerFactory.getLogger({}::class.java)
     routing {
@@ -52,9 +55,9 @@ fun Application.kjoringroutes(
                                 LegacyIdentTransformer(mapInput(reguleringsinput))
                             )
 }
-                        is ReformOpRegulering -> {
-                            val claims = ReformClaims.validate(regulering.ops).getOrElse {errs ->
-                                throw IllegalStateException("Ugylidig regulering" + errs.joinToString("\n\t- ", ":\n\t- "))
+                        is ReformSpec -> {
+                            val claims = regulering.compile(segmentRegistry).getOrElse {errs ->
+                                throw IllegalStateException("Ugyldig regulering" + errs.joinToString("\n\t- ", ":\n\t- "))
                             }
                             Triple(regulering.navn, regulering.ikrafttredelse, ReformClaimsTransformer(claims))
                         }

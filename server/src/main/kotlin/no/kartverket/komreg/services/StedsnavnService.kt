@@ -1,30 +1,26 @@
 package no.kartverket.komreg.services
 
-import arrow.core.getOrElse
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import no.kartverket.komreg.core.KrAppBootContext
-import no.kartverket.komreg.core.domain.Fylkesdata
 import no.kartverket.komreg.core.domain.Fylkesnummer
-import no.kartverket.komreg.core.domain.Kommunedata
 import no.kartverket.komreg.core.domain.Kommunenummer
 import no.kartverket.komreg.core.domain.verdi
 import no.kartverket.komreg.env
 import no.kartverket.komreg.integration.spi.Ident
 import no.kartverket.komreg.integration.spi.Payload
 import no.kartverket.komreg.logger
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TransformationRepo
 import no.kartverket.komreg.routes.LegacyRegulering
-import no.kartverket.komreg.routes.ReformOpRegulering
 import no.kartverket.komreg.routes.toReguleringsinput
 import no.kartverket.komreg.transformation.Fylkeendring
 import no.kartverket.komreg.transformation.Kommuneendring
-import no.kartverket.komreg.transformation.reform.ReformClaims
 import no.kartverket.komreg.transformation.reform.ReformOp
 import no.statkart.matrikkel.komreg.stedsnavn.ssrJson
 import java.io.Writer
@@ -45,7 +41,7 @@ class StedsnavnService(
         return { writer ->
             val parametere = when (regulering) {
                 is LegacyRegulering -> legacyParametere(regulering)
-                is ReformOpRegulering -> reformOpParametere(regulering)
+                is ReformSpec -> reformSpecParametere(regulering)
                 else -> throw IllegalStateException("Unknown regulering type: ${regulering::class.qualifiedName}")
             }
 
@@ -69,44 +65,48 @@ class StedsnavnService(
         )
     }
 
-    private fun reformOpParametere(regulering: ReformOpRegulering): StedsnavnParametere {
-        val claims = ReformClaims.validate(regulering.ops).getOrElse { feil ->
-            throw IllegalStateException("Ugyldig regulering" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
-        }
-
-        val nyeFylker = mutableListOf<Pair<Fylkesnummer, String>>()
-        val nyeKommuner = mutableListOf<Pair<Kommunenummer, String>>()
-        claims.declarations.filterIsInstance<ReformOp.NewEntity>().forEach { op ->
-            op.target.somFylkesnummer()?.let { nyeFylker += it to op.payload<Fylkesdata>().navn }
-            op.target.somKommunenummer()?.let { nyeKommuner += it to op.payload<Kommunedata>().navn }
-        }
-
-        val utgåendeFylker = mutableListOf<Fylkesnummer>()
-        val utgåendeKommuner = mutableListOf<Pair<Kommunenummer, Kommunenummer>>()
-        claims.declarations.filterIsInstance<ReformOp.SourceOp>().forEach { op ->
-            val fylke = op.source.somFylkesnummer()
-            val kommune = op.source.somKommunenummer()
-            if (fylke == null && kommune == null) return@forEach
-
-            // Move beholder entiteten og gir ingen nytt navn, så den kan ikke uttrykkes med UF/UK
-            require(op !is ReformOp.Move) { "Move av fylke eller kommune støttes ikke i stedsnavn-parameterne: $op" }
-
-            fylke?.let { utgåendeFylker += it }
-            kommune?.let { fra ->
-                val til = op.succesor()?.somKommunenummer()
-                    ?: throw IllegalArgumentException("Kommunen ${fra.verdi()} utgår uten etterfølgende kommune: $op")
-                utgåendeKommuner += fra to til
-            }
-        }
-
-        return StedsnavnParametere(
-            ikrafttredelsesdato = regulering.ikrafttredelse,
-            nyeFylker = nyeFylker,
-            nyeKommuner = nyeKommuner,
-            utgåendeKommuner = utgåendeKommuner,
-            utgåendeFylker = utgåendeFylker,
-        )
+    private fun reformSpecParametere(reformSpec: ReformSpec): StedsnavnParametere {
+        TODO()
     }
+
+//    private fun reformOpParametere(regulering: ReformOpRegulering): StedsnavnParametere {
+//        val claims = ReformClaims.validate(regulering.ops).getOrElse { feil ->
+//            throw IllegalStateException("Ugyldig regulering" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
+//        }
+//
+//        val nyeFylker = mutableListOf<Pair<Fylkesnummer, String>>()
+//        val nyeKommuner = mutableListOf<Pair<Kommunenummer, String>>()
+//        claims.declarations.filterIsInstance<ReformOp.NewEntity>().forEach { op ->
+//            op.target.somFylkesnummer()?.let { nyeFylker += it to op.payload<Fylkesdata>().navn }
+//            op.target.somKommunenummer()?.let { nyeKommuner += it to op.payload<Kommunedata>().navn }
+//        }
+//
+//        val utgåendeFylker = mutableListOf<Fylkesnummer>()
+//        val utgåendeKommuner = mutableListOf<Pair<Kommunenummer, Kommunenummer>>()
+//        claims.declarations.filterIsInstance<ReformOp.SourceOp>().forEach { op ->
+//            val fylke = op.source.somFylkesnummer()
+//            val kommune = op.source.somKommunenummer()
+//            if (fylke == null && kommune == null) return@forEach
+//
+//            // Move beholder entiteten og gir ingen nytt navn, så den kan ikke uttrykkes med UF/UK
+//            require(op !is ReformOp.Move) { "Move av fylke eller kommune støttes ikke i stedsnavn-parameterne: $op" }
+//
+//            fylke?.let { utgåendeFylker += it }
+//            kommune?.let { fra ->
+//                val til = op.succesor()?.somKommunenummer()
+//                    ?: throw IllegalArgumentException("Kommunen ${fra.verdi()} utgår uten etterfølgende kommune: $op")
+//                utgåendeKommuner += fra to til
+//            }
+//        }
+//
+//        return StedsnavnParametere(
+//            ikrafttredelsesdato = regulering.ikrafttredelse,
+//            nyeFylker = nyeFylker,
+//            nyeKommuner = nyeKommuner,
+//            utgåendeKommuner = utgåendeKommuner,
+//            utgåendeFylker = utgåendeFylker,
+//        )
+//    }
 
     private fun skrivParametere(writer: Writer, parametere: StedsnavnParametere) {
         writer.appendLine("DT\t${parametere.ikrafttredelsesdato}")

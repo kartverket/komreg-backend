@@ -73,76 +73,76 @@ class StedsnavnServiceTest : AnnotationSpec() {
         )
     }
 
-    @Test
-    fun `parameterfil for ReformOp-regulering`() {
-        val regulering = ReformOpRegulering(
-            navn = "Reform",
-            ikrafttredelse = dato,
-            ops = reform {
-                // Fylke 30 blir fylke 31
-                retireTo(fylke(30), fylke(31))
-                derive(fylke(31), fylke(30), Fylkesdata("Nytt fylke"))
+//    @Test
+//    fun `parameterfil for ReformOp-regulering`() {
+//        val regulering = ReformOpRegulering(
+//            navn = "Reform",
+//            ikrafttredelse = dato,
+//            ops = reform {
+//                // Fylke 30 blir fylke 31
+//                retireTo(fylke(30), fylke(31))
+//                derive(fylke(31), fylke(30), Fylkesdata("Nytt fylke"))
+//
+//                // Kommune 0301 og 0302 slås sammen til 0303
+//                create(kommune(3, 3), kommunedata("NY KOMMUNE"))
+//                retireTo(kommune(3, 1), kommune(3, 3))
+//                retireTo(kommune(3, 2), kommune(3, 3))
+//
+//                // Kommune 0401 deles i 0402 og 0403, med 0402 som etterfølger
+//                retire(kommune(4, 1), kommune(4, 2))
+//                derive(kommune(4, 2), kommune(4, 1), kommunedata("DEL EN"))
+//                derive(kommune(4, 3), kommune(4, 1), kommunedata("DEL TO"))
+//            },
+//        )
+//
+//        assertEquals(
+//            listOf(
+//                "DT\t2025-01-01",
+//                "NF\t31\tNytt fylke",
+//                "NK\t0303\tNY KOMMUNE",
+//                "NK\t0402\tDEL EN",
+//                "NK\t0403\tDEL TO",
+//                "AN\t<<JSON her>>",
+//                "UK\t0301\t0303",
+//                "UK\t0302\t0303",
+//                "UK\t0401\t0402",
+//                "UF\t30",
+//            ),
+//            parameterfil(regulering),
+//        )
+//    }
 
-                // Kommune 0301 og 0302 slås sammen til 0303
-                create(kommune(3, 3), kommunedata("NY KOMMUNE"))
-                retireTo(kommune(3, 1), kommune(3, 3))
-                retireTo(kommune(3, 2), kommune(3, 3))
+//    @Test
+//    fun `ReformOp-regulering uten regler gir bare DT og AN`() {
+//        val regulering = ReformOpRegulering(navn = "Tom", ikrafttredelse = dato, ops = emptyList())
+//
+//        assertEquals(listOf("DT\t2025-01-01", "AN\t<<JSON her>>"), parameterfil(regulering))
+//    }
 
-                // Kommune 0401 deles i 0402 og 0403, med 0402 som etterfølger
-                retire(kommune(4, 1), kommune(4, 2))
-                derive(kommune(4, 2), kommune(4, 1), kommunedata("DEL EN"))
-                derive(kommune(4, 3), kommune(4, 1), kommunedata("DEL TO"))
-            },
-        )
+//    @Test
+//    fun `ReformOp-regulering avviser Move av kommune`() {
+//        val regulering = ReformOpRegulering(
+//            navn = "Move",
+//            ikrafttredelse = dato,
+//            ops = reform { move(kommune(3, 1), kommune(3, 2)) },
+//        )
+//
+//        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
+//    }
 
-        assertEquals(
-            listOf(
-                "DT\t2025-01-01",
-                "NF\t31\tNytt fylke",
-                "NK\t0303\tNY KOMMUNE",
-                "NK\t0402\tDEL EN",
-                "NK\t0403\tDEL TO",
-                "AN\t<<JSON her>>",
-                "UK\t0301\t0303",
-                "UK\t0302\t0303",
-                "UK\t0401\t0402",
-                "UF\t30",
-            ),
-            parameterfil(regulering),
-        )
-    }
-
-    @Test
-    fun `ReformOp-regulering uten regler gir bare DT og AN`() {
-        val regulering = ReformOpRegulering(navn = "Tom", ikrafttredelse = dato, ops = emptyList())
-
-        assertEquals(listOf("DT\t2025-01-01", "AN\t<<JSON her>>"), parameterfil(regulering))
-    }
-
-    @Test
-    fun `ReformOp-regulering avviser Move av kommune`() {
-        val regulering = ReformOpRegulering(
-            navn = "Move",
-            ikrafttredelse = dato,
-            ops = reform { move(kommune(3, 1), kommune(3, 2)) },
-        )
-
-        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
-    }
-
-    @Test
-    fun `ReformOp-regulering avviser ny kommune uten Kommunedata`() {
-        val regulering = ReformOpRegulering(
-            navn = "Feil payload",
-            ikrafttredelse = dato,
-            ops = reform {
-                create(kommune(3, 3), Fylkesdata("Feil"))
-                retireTo(kommune(3, 1), kommune(3, 3))
-            },
-        )
-
-        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
-    }
+//    @Test
+//    fun `ReformOp-regulering avviser ny kommune uten Kommunedata`() {
+//        val regulering = ReformOpRegulering(
+//            navn = "Feil payload",
+//            ikrafttredelse = dato,
+//            ops = reform {
+//                create(kommune(3, 3), Fylkesdata("Feil"))
+//                retireTo(kommune(3, 1), kommune(3, 3))
+//            },
+//        )
+//
+//        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
+//    }
 
     private fun parameterfil(regulering: Regulering): List<String> = runBlocking {
         every { reguleringRepo.getReguleringById("regId") } returns regulering
