@@ -1,16 +1,26 @@
 package no.kartverket.komreg.routes
 
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.application.install
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.testing.testApplication
+import io.ktor.serialization.kotlinx.json.json
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
+import no.kartverket.komreg.jsonSerializer
 import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
@@ -19,8 +29,10 @@ import no.kartverket.komreg.repositories.Kjoring
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.Kjoringstatus
 import no.kartverket.komreg.repositories.Mottaker
+import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.services.ReguleringService
 import no.kartverket.komreg.services.transformEntities
+import java.sql.SQLException
 import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,6 +65,32 @@ class KjoringRoutesTest {
             status = client.get("/run/$regId").status
         }
         return status!!
+    }
+
+    private fun reguleringRepo() = mockk<ReguleringRepo>(relaxed = true) {
+        every { insertReformSpec(any(), any()) } returns true
+    }
+
+    private val reformSpecJson = """{"navn":"Test","ikrafttredelse":"2027-01-01","operasjoner":[]}"""
+
+    private fun postRun(kjoringRepo: KjoringRepo, reguleringRepo: ReguleringRepo): Pair<HttpStatusCode, String> {
+        var result: Pair<HttpStatusCode, String>? = null
+        testApplication {
+            application {
+                install(ContentNegotiation) {
+                    json(jsonSerializer())
+                }
+                kjoringroutes(
+                    mockk(), kjoringRepo, mockk(), reguleringService, reguleringRepo, mockk(), segmentRegistry,
+                )
+            }
+            val response = client.post("/run") {
+                contentType(ContentType.Application.Json)
+                setBody(reformSpecJson)
+            }
+            result = response.status to response.bodyAsText()
+        }
+        return result!!
     }
 
     private fun medFeilendeTransformasjon(block: () -> Unit) {
@@ -102,6 +140,35 @@ class KjoringRoutesTest {
         val kjoringRepo = kjoringRepo(laasOk = false, harAktivKjoring = false)
 
         assertEquals(HttpStatusCode.Conflict, getRun(kjoringRepo))
+        verify(exactly = 0) { kjoringRepo.setStatusForKjøring(any(), any()) }
+        verify(exactly = 0) { kjoringRepo.insertAndRetrieveKjoringId(any()) }
+    }
+
+    @Test
+    fun `POST run svarer 500 med reguleringId naar medLaasForNyKjoring kaster SQLException`() {
+        val kjoringRepo = mockk<KjoringRepo>(relaxed = true) {
+            every { medLaasForNyKjoring<Any?>(any()) } throws SQLException("låsing feilet")
+        }
+        val lagretId = slot<String>()
+        val reguleringRepo = mockk<ReguleringRepo> {
+            every { insertReformSpec(capture(lagretId), any()) } returns true
+        }
+
+        val (status, body) = postRun(kjoringRepo, reguleringRepo)
+
+        assertEquals(HttpStatusCode.InternalServerError, status)
+        assertEquals(IkkeStartetKjoringDTO(lagretId.captured), jsonSerializer().decodeFromString(body))
+        verify(exactly = 0) { kjoringRepo.setStatusForKjøring(any(), any()) }
+    }
+
+    @Test
+    fun `POST run svarer 409 naar en annen kjoring er aktiv`() {
+        val kjoringRepo = kjoringRepo(laasOk = true, harAktivKjoring = true)
+        val reguleringRepo = reguleringRepo()
+
+        val (status, _) = postRun(kjoringRepo, reguleringRepo)
+
+        assertEquals(HttpStatusCode.Conflict, status)
         verify(exactly = 0) { kjoringRepo.setStatusForKjøring(any(), any()) }
         verify(exactly = 0) { kjoringRepo.insertAndRetrieveKjoringId(any()) }
     }
