@@ -74,30 +74,67 @@ fun Application.kjoringroutes(
                     }
                     logger.info("Starter transformasjon for regulering: $regId")
 
-                    val kjoringsomskalgjenopptas = kjoringRepo.finnStoppetKjøringForRegulering(regId)
+                    // Låsen i databasen gjør sjekken og opprettelsen/gjenopptakelsen av kjøringen atomisk, også på
+                    // tvers av instanser. Status settes til KJØRER under låsen, før transformasjonen startes.
+                    val startetKjoring = kjoringRepo.medLaasForNyKjoring {
+                        if (kjoringRepo.harAktivKjoring()) {
+                            null
+                        } else {
+                            val stoppetKjoring = kjoringRepo.finnStoppetKjøringForRegulering(regId)
+                            if (stoppetKjoring != null) {
+                                kjoringRepo.setStatusForKjøring(stoppetKjoring.id, Kjoringstatus.KJØRER)
+                                stoppetKjoring.id to true
+                            } else {
+                                val nyKjoringId = kjoringRepo.insertAndRetrieveKjoringId(regId)
+                                    ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                                nyKjoringId to false
+                            }
+                        }
+                    }
 
-                    if (kjoringsomskalgjenopptas != null) {
-                        transformEntities(
-                            reguleringName,
-                            ikrafttredelsesdato,
-                            transformer,
-                            KjoringContextImpl(kjoringsomskalgjenopptas.id, komregDataSource),
-                            transformationRepo,
-                            kjoringRepo,
-                            tilbakeføringsstatusRepo,
-                            false,
+                    if (startetKjoring == null) {
+                        logger.warn("Avviste kjøring av regId: $regId. En annen kjøring er aktiv eller startes nå")
+                        call.respond(
+                            HttpStatusCode.Conflict,
+                            "Kunne ikke starte kjøring for regId: $regId. En annen kjøring er aktiv eller startes nå",
                         )
-                        logger.info("Gjenopptar kjøring med id: ${kjoringsomskalgjenopptas.id}, og regId: $regId")
-                        kjoringRepo.setStatusForKjøring(kjoringsomskalgjenopptas.id, Kjoringstatus.KJØRER)
+                        return@get
+                    }
+
+                    val (kjoringId, gjenopptas) = startetKjoring
+
+                    if (gjenopptas) {
+                        try {
+                            transformEntities(
+                                reguleringName,
+                                ikrafttredelsesdato,
+                                transformer,
+                                KjoringContextImpl(kjoringId, komregDataSource),
+                                transformationRepo,
+                                kjoringRepo,
+                                tilbakeføringsstatusRepo,
+                                false,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Kjøringen ble satt til KJØRER under låsen, men startet aldri. Sett den tilbake så den
+                            // kan gjenopptas senere, og ikke blokkerer andre kjøringer.
+                            try {
+                                kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.STOPPET)
+                            } catch (revertFeil: Exception) {
+                                logger.error("Kunne ikke sette kjøring $kjoringId tilbake til STOPPET", revertFeil)
+                                e.addSuppressed(revertFeil)
+                            }
+                            throw e
+                        }
+                        logger.info("Gjenopptar kjøring med id: $kjoringId, og regId: $regId")
 
                         call.respond(
                             HttpStatusCode.OK,
-                            "Gjenopptar kjøring med id: ${kjoringsomskalgjenopptas.id}, og regId: $regId",
+                            "Gjenopptar kjøring med id: $kjoringId, og regId: $regId",
                         )
                     } else {
-                        val kjoringId = kjoringRepo.insertAndRetrieveKjoringId(regId)
-                            ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
-
                         transformEntities(
                             reguleringName,
                             ikrafttredelsesdato,
@@ -112,6 +149,8 @@ fun Application.kjoringroutes(
                         logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
                         call.respond(HttpStatusCode.OK, "Starter ny kjøring med id: $kjoringId, og regId: $regId")
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     when (e) {
                         is NotFoundException -> {
@@ -221,6 +260,8 @@ fun Application.kjoringroutes(
 
                     logger.info("Mottaker satt til: ${kjoringRepo.hentMottakerSkjema().mottaker}")
                     call.respond(HttpStatusCode.OK, "Mottaker satt til: ${kjoringRepo.hentMottakerSkjema().mottaker}")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     val msg = "Failed to save Mottaker skjema"
                     logger.error(msg, e)
@@ -237,8 +278,9 @@ fun Application.kjoringroutes(
                         it.status == Kjoringstatus.IKKE_TILBAKEFØRT
                     }
                     call.respond(HttpStatusCode.OK, hasActiveKjoring)
-                }
-                catch (ex: Exception){
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (ex: Exception){
                     val msg = "Failed to get is-running status"
                     logger.error(msg, ex)
                     call.respond(HttpStatusCode.InternalServerError, msg)
