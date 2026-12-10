@@ -103,7 +103,7 @@ fun Application.kjoringroutes(
 
                     val (kjoringId, gjenopptas) = startetKjoring
 
-                    try {
+                    avbrytKjoringHvisOppsettFeiler(kjoringId, kjoringRepo, logger) {
                         transformEntities(
                             reguleringName,
                             ikrafttredelsesdato,
@@ -114,18 +114,6 @@ fun Application.kjoringroutes(
                             tilbakeføringsstatusRepo,
                             !gjenopptas,
                         )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Kjøringen ble satt til KJØRER under låsen. Sett den til AVBRUTT så den ikke blokkerer
-                        // andre kjøringer. Eventuell opprydding gjøres manuelt.
-                        try {
-                            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
-                        } catch (revertFeil: Exception) {
-                            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
-                            e.addSuppressed(revertFeil)
-                        }
-                        throw e
                     }
 
                     val melding = if (gjenopptas) {
@@ -218,7 +206,7 @@ fun Application.kjoringroutes(
                         return@post
                     }
 
-                    try {
+                    avbrytKjoringHvisOppsettFeiler(kjoringId, kjoringRepo, logger) {
                         transformEntities(
                             spec.navn,
                             spec.ikrafttredelse,
@@ -229,16 +217,6 @@ fun Application.kjoringroutes(
                             tilbakeføringsstatusRepo,
                             true,
                         )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        try {
-                            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
-                        } catch (revertFeil: Exception) {
-                            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
-                            e.addSuppressed(revertFeil)
-                        }
-                        throw e
                     }
 
                     logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
@@ -293,6 +271,45 @@ fun Application.kjoringroutes(
 data class MottakerDTO(
     val mottaker: Mottaker
 )
+/**
+ * Kjører [startTransformasjon] (et kall til [transformEntities]) for en kjøring som allerede er satt til KJØRER under
+ * låsen i [KjoringRepo.medLaasForNyKjoring]. Hvis kallet kaster, settes kjøringen til AVBRUTT og unntaket kastes videre.
+ *
+ * Et unntak her betyr at oppsettet feilet før transformasjonen ble startet. [transformEntities] gjør bare oppsett
+ * synkront. Alt arbeid som endrer databasen, som opprettelse av tilbakeføringsstatus og selve transformasjonen, gjøres i
+ * en egen jobb som startes med `CoroutineScope(...).launch` i `runAndWriteTransformations` i TransformationService.kt.
+ * Den jobben er ikke startet når oppsettet feiler. Feil inne i jobben når heller ikke hit, så de håndteres ikke her.
+ *
+ * Uten statusendring ville kjøringen stått som KJØRER for alltid, og [KjoringRepo.harAktivKjoring] ville avvist alle nye
+ * kjøringer, for alle reguleringer.
+ *
+ * For en ny kjøring er ingenting gjort, og et nytt kall til `GET /run/{regId}` starter en ny kjøring. Hvis kjøringen
+ * var STOPPET og skulle gjenopptas, kan tidligere forsøk ha gjort arbeid. Når den settes til AVBRUTT, finner
+ * [KjoringRepo.finnStoppetKjøringForRegulering] den ikke lenger. Et nytt kall til `GET /run/{regId}` starter da en ny
+ * kjøring fra begynnelsen i stedet for å fortsette den gamle. Skal den gamle kjøringen gjenopptas, må den settes
+ * tilbake til STOPPET manuelt.
+ */
+private inline fun avbrytKjoringHvisOppsettFeiler(
+    kjoringId: Int,
+    kjoringRepo: KjoringRepo,
+    logger: Logger,
+    startTransformasjon: () -> Unit,
+) {
+    try {
+        startTransformasjon()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        try {
+            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
+        } catch (revertFeil: Exception) {
+            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
+            e.addSuppressed(revertFeil)
+        }
+        throw e
+    }
+}
+
 @Serializable
 data class IkkeStartetKjoringDTO(val reguleringId: String)
 
