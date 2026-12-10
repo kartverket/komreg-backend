@@ -2,7 +2,11 @@ package no.kartverket.komreg.repositories
 
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
+import kotlinx.datetime.LocalDate
+import no.kartverket.komreg.jsonSerializer
+import no.kartverket.komreg.routes.LegacyRegulering
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -40,6 +44,37 @@ class KjoringRepoTest {
 
                     assertThrows<IllegalStateException> { instansA.medLaasForNyKjoring { error("feil") } }
                     assertEquals("B", instansB.medLaasForNyKjoring { "B" }, "Låsen skal være sluppet også når blokken feiler")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `harAktivKjoring er sann kun for statuser som regnes som aktive`() {
+        PostgreSQLContainer("postgres:16").use { database ->
+            database.withDatabaseName("komreg-db")
+                .withUsername("komreg-db")
+                .withPassword("komreg-db")
+                .start()
+            flyway(database)
+
+            pool(database).use { dataSource ->
+                ReguleringRepo(dataSource, jsonSerializer())
+                    .insertRegulering(LegacyRegulering("reg-1", "Test", LocalDate(2027, 1, 1), emptyList()))
+                val repo = KjoringRepo(dataSource)
+                repo.settMottakerSkjema(Mottaker.DB_MATRIKKEL_MOTTAKER1)
+
+                assertFalse(repo.harAktivKjoring(), "Ingen kjøringer")
+
+                val kjoringId = repo.insertAndRetrieveKjoringId("reg-1")!!
+                Kjoringstatus.entries.forEach { status ->
+                    repo.setStatusForKjøring(kjoringId, status)
+                    val forventet = status in setOf(
+                        Kjoringstatus.KJØRER,
+                        Kjoringstatus.STARTET_TILBAKEFØRING,
+                        Kjoringstatus.IKKE_TILBAKEFØRT,
+                    )
+                    assertEquals(forventet, repo.harAktivKjoring(), "Status $status")
                 }
             }
         }

@@ -276,12 +276,7 @@ fun Application.kjoringroutes(
         route("/is-running"){
             get{
                 try {
-                    val hasActiveKjoring = kjoringRepo.getKjoringer().any {
-                        it.status == Kjoringstatus.KJØRER ||
-                        it.status == Kjoringstatus.STARTET_TILBAKEFØRING ||
-                        it.status == Kjoringstatus.IKKE_TILBAKEFØRT
-                    }
-                    call.respond(HttpStatusCode.OK, hasActiveKjoring)
+                    call.respond(HttpStatusCode.OK, kjoringRepo.harAktivKjoring())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (ex: Exception){

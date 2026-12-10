@@ -193,10 +193,15 @@ class KjoringRepo(
         return kjoringer
     }
 
-    fun harAktivKjoring(): Boolean = getKjoringer().any {
-        it.status == Kjoringstatus.KJØRER ||
-            it.status == Kjoringstatus.STARTET_TILBAKEFØRING ||
-            it.status == Kjoringstatus.IKKE_TILBAKEFØRT
+    fun harAktivKjoring(): Boolean = dataSource.connection.use { connection ->
+        connection.prepareStatement(
+            "SELECT EXISTS (SELECT 1 FROM kjoring WHERE status IN (?, ?, ?))",
+        ).use { statement ->
+            statement.setString(1, Kjoringstatus.KJØRER.toString())
+            statement.setString(2, Kjoringstatus.STARTET_TILBAKEFØRING.toString())
+            statement.setString(3, Kjoringstatus.IKKE_TILBAKEFØRT.toString())
+            statement.executeQuery().use { result -> result.next() && result.getBoolean(1) }
+        }
     }
 
     /**
