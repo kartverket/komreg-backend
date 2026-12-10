@@ -22,6 +22,7 @@ import no.kartverket.komreg.transformation.Storage
 import no.kartverket.komreg.transformation.transform
 import org.slf4j.MDC
 import java.lang.management.ManagementFactory
+import java.util.ServiceConfigurationError
 
 @Suppress("LocalVariableName", "NonAsciiCharacters")
 fun transformEntities(
@@ -33,7 +34,7 @@ fun transformEntities(
     kjoringRepo: KjoringRepo,
     tilbakeføringsstatusRepo: TilbakeføringsstatusRepo,
     erForsteGangkjoring: Boolean,
-) {
+) = try {
     logger.info("Starter transformasjon!")
 
     val entitySinks = EntitySinkManager(kjoringContext)
@@ -49,6 +50,8 @@ fun transformEntities(
         tilbakeføringsstatusRepo,
         erForsteGangkjoring,
     )
+} catch (e: ServiceConfigurationError) {
+    throw IllegalStateException(e)
 }
 
 @Suppress("LocalVariableName", "NonAsciiCharacters")
