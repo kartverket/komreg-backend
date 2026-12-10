@@ -151,38 +151,36 @@ fun Application.kjoringroutes(
             }
         }
         // Lagrer en ReformSpec og starter en kjøring av den. Spesifikasjonen valideres før den lagres.
-        // Avviser med 409 med den lagrede regulerings id hvis kjøringen ikke kunne startes.
+        // Returnerer den lagrede regulerings-id-en hvis kjøringen ikke kunne startes.
         route("/run") {
             post {
+                val spec = try {
+                    call.receive<ReformSpec>()
+                } catch (e: Exception) {
+                    val arsak = when (e) {
+                        is BadRequestException -> e.cause?.message ?: e.message
+                        is ContentTransformationException -> e.message
+                        else -> throw e
+                    }
+                    logger.warn("Ugyldig ReformSpec: $arsak")
+                    call.respond(HttpStatusCode.BadRequest, "Ugyldig ReformSpec: $arsak")
+                    return@post
+                }
+
+                val claims = spec.compile(segmentRegistry).getOrElse { feil ->
+                    logger.warn(
+                        "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message }
+                    )
+                    call.respond(HttpStatusCode.UnprocessableEntity,
+                        "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
+                    return@post
+                }
+                val regId = UUID.randomUUID().toString()
+                if (!reguleringRepo.insertReformSpec(regId, spec)) {
+                    call.respond(HttpStatusCode.InternalServerError, "Reform spec could not be created")
+                    return@post
+                }
                 try {
-                    val spec = try {
-                        call.receive<ReformSpec>()
-                    } catch (e: Exception) {
-                        val arsak = when (e) {
-                            is BadRequestException -> e.cause?.message ?: e.message
-                            is ContentTransformationException -> e.message
-                            else -> throw e
-                        }
-                        logger.warn("Ugyldig ReformSpec: $arsak")
-                        call.respond(HttpStatusCode.BadRequest, "Ugyldig ReformSpec: $arsak")
-                        return@post
-                    }
-
-                    val claims = spec.compile(segmentRegistry).getOrElse { feil ->
-                        logger.warn(
-                            "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message }
-                        )
-                        call.respond(HttpStatusCode.UnprocessableEntity,
-                            "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
-                        return@post
-                    }
-
-                    val regId = UUID.randomUUID().toString()
-                    if (!reguleringRepo.insertReformSpec(regId, spec)) {
-                        call.respond(HttpStatusCode.InternalServerError, "Reform spec could not be created")
-                        return@post
-                    }
-
                     // Låsen i databasen gjør sjekken og opprettelsen av kjøringen atomisk, også på tvers av instanser
                     val kjoringId = try {
                         kjoringRepo.medLaasForNyKjoring {
@@ -223,12 +221,12 @@ fun Application.kjoringroutes(
                     call.respond(HttpStatusCode.OK, StartetKjoringDTO(kjoringId = kjoringId, reguleringId = regId))
                 } catch (e: SQLException) {
                     logger.error("SQL exception", e)
-                    call.respond(HttpStatusCode.InternalServerError, "SQL exception: ${e.message}")
+                    call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     logger.error("Unexpected exception", e)
-                    call.respond(HttpStatusCode.InternalServerError, "Internal server error: ${e.message}")
+                    call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
                 }
             }
         }

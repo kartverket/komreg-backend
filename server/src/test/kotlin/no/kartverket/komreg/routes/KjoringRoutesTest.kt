@@ -162,6 +162,23 @@ class KjoringRoutesTest {
     }
 
     @Test
+    fun `POST run svarer 500 med reguleringId naar transformasjonsoppsett feiler`() =
+        medFeilendeTransformasjon {
+            val kjoringRepo = kjoringRepo(laasOk = true, harAktivKjoring = false)
+            every { kjoringRepo.insertAndRetrieveKjoringId(any()) } returns 8
+            val lagretId = slot<String>()
+            val reguleringRepo = mockk<ReguleringRepo> {
+                every { insertReformSpec(capture(lagretId), any()) } returns true
+            }
+
+            val (status, body) = postRun(kjoringRepo, reguleringRepo)
+
+            assertEquals(HttpStatusCode.InternalServerError, status)
+            assertEquals(IkkeStartetKjoringDTO(lagretId.captured), jsonSerializer().decodeFromString(body))
+            verify { kjoringRepo.setStatusForKjøring(8, Kjoringstatus.AVBRUTT) }
+        }
+
+    @Test
     fun `POST run svarer 409 naar en annen kjoring er aktiv`() {
         val kjoringRepo = kjoringRepo(laasOk = true, harAktivKjoring = true)
         val reguleringRepo = reguleringRepo()
