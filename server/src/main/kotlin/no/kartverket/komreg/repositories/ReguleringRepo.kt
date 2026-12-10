@@ -1,10 +1,10 @@
 package no.kartverket.komreg.repositories
 
 import kotlinx.datetime.toJavaLocalDate
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.routes.EndringDTO
 import no.kartverket.komreg.routes.KommuneDTO
 import no.kartverket.komreg.routes.LegacyRegulering
-import no.kartverket.komreg.routes.ReformOpRegulering
 import no.kartverket.komreg.routes.Regulering
 import java.sql.Date
 import javax.sql.DataSource
@@ -24,7 +24,7 @@ class ReguleringRepo(
                 val reguleringJson = resultSet.getString(1)
                 val regulering: Regulering = when (resultSet.getString(2)) {
                     "LEGACY" -> jsonSerializer.decodeFromString<LegacyRegulering>(reguleringJson)
-                    "REFORM_SPEC" -> jsonSerializer.decodeFromString<ReformOpRegulering>(reguleringJson)
+                    "REFORM_SPEC" -> jsonSerializer.decodeFromString<ReformSpec>(reguleringJson)
                     else -> throw IllegalStateException("Unknown regulering type: $reguleringJson")
                 }
                 reguleringerList.add(regulering)
@@ -46,7 +46,7 @@ class ReguleringRepo(
                 val reguleringJson = resultSet.getString(1)
                 when (resultSet.getString(2)) {
                     "LEGACY" -> jsonSerializer.decodeFromString<LegacyRegulering>(reguleringJson)
-                    "REFORM_SPEC" -> jsonSerializer.decodeFromString<ReformOpRegulering>(reguleringJson)
+                    "REFORM_SPEC" -> jsonSerializer.decodeFromString<ReformSpec>(reguleringJson)
                     else -> throw IllegalStateException("Unknown regulering type: $reguleringJson")
                 }
             } else {

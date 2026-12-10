@@ -5,16 +5,11 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
-import no.kartverket.komreg.core.domain.Fylke
-import no.kartverket.komreg.core.domain.Fylkesdata
-import no.kartverket.komreg.core.domain.Fylkesnummer
-import no.kartverket.komreg.core.domain.Kommune
-import no.kartverket.komreg.core.domain.Kommunedata
-import no.kartverket.komreg.core.domain.Kommunenummer
-import no.kartverket.komreg.core.domain.Koordinat
-import no.kartverket.komreg.core.domain.Koordinatsystem
-import no.kartverket.komreg.integration.spi.Ident
-import no.kartverket.komreg.integration.spi.invoke
+import kotlinx.serialization.json.Json
+import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
+import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
+import no.kartverket.komreg.regulering.reform.format.v1
 import no.kartverket.komreg.repositories.Kjoring
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.Kjoringstatus
@@ -22,9 +17,9 @@ import no.kartverket.komreg.repositories.Mottaker
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TransformationRepo
 import no.kartverket.komreg.services.StedsnavnService
-import no.kartverket.komreg.transformation.reform.reform
 import java.io.StringWriter
 import java.util.Date
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -32,7 +27,12 @@ class StedsnavnServiceTest : AnnotationSpec() {
     private val dato = LocalDate(2025, 1, 1)
     private val reguleringRepo = mockk<ReguleringRepo>()
     private val kjoringRepo = mockk<KjoringRepo>()
-    private val service = StedsnavnService(reguleringRepo, kjoringRepo, mockk<TransformationRepo>())
+    private val service = StedsnavnService(
+        reguleringRepo,
+        kjoringRepo,
+        mockk<TransformationRepo>(),
+        runBlocking { SegmentRegistry.v1(NumberingScheme.Production) },
+    )
 
     @Test
     fun `parameterfil for legacy-regulering`() {
@@ -74,25 +74,18 @@ class StedsnavnServiceTest : AnnotationSpec() {
     }
 
     @Test
-    fun `parameterfil for ReformOp-regulering`() {
-        val regulering = ReformOpRegulering(
-            navn = "Reform",
-            ikrafttredelse = dato,
-            ops = reform {
-                // Fylke 30 blir fylke 31
-                retireTo(fylke(30), fylke(31))
-                derive(fylke(31), fylke(30), Fylkesdata("Nytt fylke"))
-
-                // Kommune 0301 og 0302 slås sammen til 0303
-                create(kommune(3, 3), kommunedata("NY KOMMUNE"))
-                retireTo(kommune(3, 1), kommune(3, 3))
-                retireTo(kommune(3, 2), kommune(3, 3))
-
-                // Kommune 0401 deles i 0402 og 0403, med 0402 som etterfølger
-                retire(kommune(4, 1), kommune(4, 2))
-                derive(kommune(4, 2), kommune(4, 1), kommunedata("DEL EN"))
-                derive(kommune(4, 3), kommune(4, 1), kommunedata("DEL TO"))
-            },
+    fun `parameterfil for reform-regulering`() {
+        val regulering = reformSpec(
+            // Fylke 30 blir fylke 31
+            """{ "op": "merge", "kind": "county", "from": ["30"], "into": ["31"] }""",
+            """{ "op": "create", "kind": "county", "key": "31", "payload": { "navn": "Nytt fylke" } }""",
+            // Kommune 0301 og 0302 slås sammen til 0303
+            """{ "op": "merge", "kind": "municipality", "from": [["03", "01"], ["03", "02"]], "into": ["03", "03"] }""",
+            """{ "op": "create", "kind": "municipality", "key": ["03", "03"], "payload": ${kommunePayload("Ny kommune")} }""",
+            // Kommune 0401 deles i 0402 og 0403, med 0402 som etterfølger
+            """{ "op": "split", "kind": "municipality", "key": ["04", "01"], "successor": ["04", "02"] }""",
+            """{ "op": "create", "kind": "municipality", "key": ["04", "02"], "derivedFrom": ["04", "01"], "payload": ${kommunePayload("Del en")} }""",
+            """{ "op": "create", "kind": "municipality", "key": ["04", "03"], "derivedFrom": ["04", "01"], "payload": ${kommunePayload("Del to")} }""",
         )
 
         assertEquals(
@@ -113,35 +106,30 @@ class StedsnavnServiceTest : AnnotationSpec() {
     }
 
     @Test
-    fun `ReformOp-regulering uten regler gir bare DT og AN`() {
-        val regulering = ReformOpRegulering(navn = "Tom", ikrafttredelse = dato, ops = emptyList())
+    fun `reform-regulering uten regler gir bare DT og AN`() {
+        val regulering = reformSpec()
 
         assertEquals(listOf("DT\t2025-01-01", "AN\t<<JSON her>>"), parameterfil(regulering))
     }
 
     @Test
-    fun `ReformOp-regulering avviser Move av kommune`() {
-        val regulering = ReformOpRegulering(
-            navn = "Move",
-            ikrafttredelse = dato,
-            ops = reform { move(kommune(3, 1), kommune(3, 2)) },
+    fun `reform-regulering avviser Move av kommune`() {
+        val regulering = reformSpec(
+            """{ "op": "move", "kind": "municipality", "key": ["03", "01"], "to": ["03", "02"] }""",
         )
 
-        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
+        val feil = assertFailsWith<IllegalStateException> { parameterfil(regulering) }
+        assertContains(feil.message!!, "Kommune kan ikke flyttes")
     }
 
     @Test
-    fun `ReformOp-regulering avviser ny kommune uten Kommunedata`() {
-        val regulering = ReformOpRegulering(
-            navn = "Feil payload",
-            ikrafttredelse = dato,
-            ops = reform {
-                create(kommune(3, 3), Fylkesdata("Feil"))
-                retireTo(kommune(3, 1), kommune(3, 3))
-            },
+    fun `reform-regulering avviser ugyldig kommune-payload`() {
+        val regulering = reformSpec(
+            """{ "op": "create", "kind": "municipality", "key": ["03", "03"], "payload": { "navn": "Feil" } }""",
         )
 
-        assertFailsWith<IllegalArgumentException> { parameterfil(regulering) }
+        val feil = assertFailsWith<IllegalStateException> { parameterfil(regulering) }
+        assertContains(feil.message!!, "Ugyldig regulering")
     }
 
     private fun parameterfil(regulering: Regulering): List<String> = runBlocking {
@@ -154,22 +142,13 @@ class StedsnavnServiceTest : AnnotationSpec() {
         writer.toString().lines().filter { it.isNotEmpty() }
     }
 
-    private fun fylke(nummer: Int): Ident.NonEmpty = Fylke.Ident(Fylkesnummer(nummer.toLong()))
-
-    private fun kommune(fylkesnummer: Int, lopenummer: Int): Ident.NonEmpty =
-        Kommune.KommuneIdent(Fylkesnummer(fylkesnummer.toLong()), Kommunenummer.Lopenummer(lopenummer.toByte()))
-
-    private fun kommunedata(navn: String) = Kommunedata(
-        navn = navn,
-        koordinatsystem = Koordinatsystem.UTM33,
-        senterpunkt = Koordinat(0.0, 0.0),
-        nedsattKonsesjonsgrense = false,
-        godkjenteGardsnumre = "1-100",
-        adresse = null,
-        standardRekvirentOrgnummer = null,
-        ikrafttredelsesdato = dato,
-        kommunevapen = null,
+    private fun reformSpec(vararg operasjoner: String): ReformSpec = Json.decodeFromString(
+        ReformSpec.serializer(),
+        """{ "navn": "Reform", "ikrafttredelse": "$dato", "operasjoner": [ ${operasjoner.joinToString()} ] }""",
     )
+
+    private fun kommunePayload(navn: String) =
+        """{ "navn": "$navn", "koordinatsystem": "UTM32", "senterpunkt": { "x": 230000.0, "y": 6630000.0 }, "kommunevapen": "iVBORw0KGgo=" }"""
 
     private fun kommuneDto(navn: String, fylkesnummer: String, kommunenummer: String) = KommuneDTO(
         navn = navn,

@@ -16,9 +16,13 @@ import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import no.kartverket.komreg.integration.DatabaseDiagnostics
 import no.kartverket.komreg.integration.OracleLogin
 import no.kartverket.komreg.integration.SchemaManager
+import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
+import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
+import no.kartverket.komreg.regulering.reform.format.v1
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TilbakeføringsstatusRepo
@@ -136,8 +140,17 @@ fun Application.module() {
 
     internalRoutes(metricsRegistry, diagnostics)
     reguleringRoutes(reguleringService, reguleringsRepo)
-    kjoringroutes(transformationRepo, kjoringRepo, tilbakeføringsstatusRepo, reguleringService, komregDbPool)
-    stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo)
+
+    val numberingScheme = NumberingScheme.fromName(env["APP_NUMBERING_SCHEME"])
+    val segmentRegistry = runBlocking {
+        SegmentRegistry.v1(numberingScheme)
+    }
+    kjoringroutes(
+        transformationRepo, kjoringRepo, tilbakeføringsstatusRepo,
+        reguleringService, komregDbPool, segmentRegistry
+    )
+
+    stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo, segmentRegistry)
 
     enableFagLogging(komregDbPool)
 }

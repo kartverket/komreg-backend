@@ -16,15 +16,16 @@ import no.kartverket.komreg.env
 import no.kartverket.komreg.integration.spi.Ident
 import no.kartverket.komreg.integration.spi.Payload
 import no.kartverket.komreg.logger
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
+import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
+import no.kartverket.komreg.regulering.reform.format.compile
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TransformationRepo
 import no.kartverket.komreg.routes.LegacyRegulering
-import no.kartverket.komreg.routes.ReformOpRegulering
 import no.kartverket.komreg.routes.toReguleringsinput
 import no.kartverket.komreg.transformation.Fylkeendring
 import no.kartverket.komreg.transformation.Kommuneendring
-import no.kartverket.komreg.transformation.reform.ReformClaims
 import no.kartverket.komreg.transformation.reform.ReformOp
 import no.statkart.matrikkel.komreg.stedsnavn.ssrJson
 import java.io.Writer
@@ -34,6 +35,7 @@ class StedsnavnService(
     private val reguleringRepo: ReguleringRepo,
     private val kjoringRepo: KjoringRepo,
     private val transformationRepo: TransformationRepo,
+    private val segmentRegistry: SegmentRegistry,
 ) {
     suspend fun createParameterWriter(kjoringId: Int) : (suspend (Writer) -> Unit)? {
         val kjoring = withContext(Dispatchers.IO) {
@@ -45,7 +47,7 @@ class StedsnavnService(
         return { writer ->
             val parametere = when (regulering) {
                 is LegacyRegulering -> legacyParametere(regulering)
-                is ReformOpRegulering -> reformOpParametere(regulering)
+                is ReformSpec -> reformSpecParametere(regulering)
                 else -> throw IllegalStateException("Unknown regulering type: ${regulering::class.qualifiedName}")
             }
 
@@ -69,8 +71,8 @@ class StedsnavnService(
         )
     }
 
-    private fun reformOpParametere(regulering: ReformOpRegulering): StedsnavnParametere {
-        val claims = ReformClaims.validate(regulering.ops).getOrElse { feil ->
+    private suspend fun reformSpecParametere(reformSpec: ReformSpec): StedsnavnParametere {
+        val claims = reformSpec.compile(segmentRegistry).getOrElse { feil ->
             throw IllegalStateException("Ugyldig regulering" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
         }
 
@@ -88,19 +90,17 @@ class StedsnavnService(
             val kommune = op.source.somKommunenummer()
             if (fylke == null && kommune == null) return@forEach
 
-            // Move beholder entiteten og gir ingen nytt navn, så den kan ikke uttrykkes med UF/UK
-            require(op !is ReformOp.Move) { "Move av fylke eller kommune støttes ikke i stedsnavn-parameterne: $op" }
-
+            // compile avviser Move av fylke og kommune, og krever etterfølger når en kommune utgår
             fylke?.let { utgåendeFylker += it }
             kommune?.let { fra ->
                 val til = op.succesor()?.somKommunenummer()
-                    ?: throw IllegalArgumentException("Kommunen ${fra.verdi()} utgår uten etterfølgende kommune: $op")
+                    ?: throw IllegalStateException("Kommunen ${fra.verdi()} utgår uten etterfølgende kommune: $op")
                 utgåendeKommuner += fra to til
             }
         }
 
         return StedsnavnParametere(
-            ikrafttredelsesdato = regulering.ikrafttredelse,
+            ikrafttredelsesdato = reformSpec.ikrafttredelse,
             nyeFylker = nyeFylker,
             nyeKommuner = nyeKommuner,
             utgåendeKommuner = utgåendeKommuner,

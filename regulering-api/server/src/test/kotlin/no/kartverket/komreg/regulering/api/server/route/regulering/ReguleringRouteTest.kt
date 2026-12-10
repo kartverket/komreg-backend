@@ -177,6 +177,24 @@ class ReguleringRouteTest {
         assertThat(errors.map { it.field("steg") }).containsExactly("domene")
         assertThat(errors.single().field("kode")).isEqualTo("ActionNotSupported")
         assertThat(errors.single().field("sti")).isEqualTo("$.operasjoner[0].then[0]")
+        assertThat(errors.single().field("hint")).contains("merge")
+    }
+
+    @Test
+    fun `konflikter peker på alle reglene som er involvert`() = test {
+        val spec = """
+            { "navn": "Konflikt", "ikrafttredelse": "2027-01-01", "operasjoner": [
+                { "op": "move", "kind": "municipality", "key": ["46", "01"], "to": ["46", "02"] },
+                { "op": "move", "kind": "municipality", "key": ["46", "01"], "to": ["46", "03"] }
+            ] }
+        """.trimIndent()
+
+        val error = post("/api/reguleringer/validering", spec).errors().single()
+
+        assertThat(error.field("steg")).isEqualTo("konflikt")
+        assertThat(error.field("kode")).isEqualTo("Diverges")
+        assertThat(setOf(error.field("sti")) + error.getValue("flereSti").jsonArray.map { it.jsonPrimitive.content })
+            .isEqualTo(setOf("$.operasjoner[0]", "$.operasjoner[1]"))
     }
 
     @Test

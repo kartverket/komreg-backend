@@ -1,8 +1,6 @@
 package no.kartverket.komreg.transformation.reform
 
-import kotlinx.serialization.Serializable
 import no.kartverket.komreg.integration.spi.Ident
-import no.kartverket.komreg.integration.spi.IdentSerializer
 import no.kartverket.komreg.integration.spi.Payload
 
 /**
@@ -30,10 +28,8 @@ import no.kartverket.komreg.integration.spi.Payload
  * endrer bare forretningsnøkkelen. Regler for kilder ([SourceOp]) slås opp langs forelderkjeden, så en regel
  * for en nøkkel gjelder også etterkommerne som ikke har en mer spesifikk regel.
  */
-@Serializable
 sealed interface ReformOp {
     /** Ny entitet med ny ID og nøkkel [target]. Eier målet eksklusivt. */
-    @Serializable
     sealed interface NewEntity : ReformOp {
         val target: Ident.NonEmpty
     }
@@ -42,9 +38,7 @@ sealed interface ReformOp {
      * **Opprett**: ny entitet uten kildeentitet. All data til den nye entiteten må ligge i [payload].
      * Materialiseres på forhånd, én gang per registrert `IdType` for målets identtype.
      */
-    @Serializable
     data class Create(
-        @Serializable(with = IdentSerializer::class)
         override val target: Ident.NonEmpty,
         val payload: Payload) : NewEntity
 
@@ -53,19 +47,14 @@ sealed interface ReformOp {
      * kildeentiteten som kilde og kildens transformerte assosierte identer. Bestemmer ikke skjebnen til [from]
      * og flytter ingen etterkommere; det gjør en [SourceOp] for [from] ([Retire] eller [RetireTo]).
      */
-    @Serializable
     data class Derive(
-        @Serializable(with = IdentSerializer::class)
         override val target: Ident.NonEmpty,
-        @Serializable(with = IdentSerializer::class)
         val from: Ident.NonEmpty,
         val payload: Payload? = null,
     ) : NewEntity
 
     /** Operasjon som bestemmer skjebnen til en eksisterende nøkkel. Maks én per kilde. */
-    @Serializable
     sealed interface SourceOp : ReformOp {
-        @Serializable(with = IdentSerializer::class)
         val source: Ident.NonEmpty
     }
 
@@ -73,11 +62,8 @@ sealed interface ReformOp {
      * **Flytt**: nøkkelen [source] blir [target]. Entiteten beholder ID-en, og etterkommerne følger med.
      * Eier kilde og mål eksklusivt.
      */
-    @Serializable
     data class Move(
-        @Serializable(with = IdentSerializer::class)
         override val source: Ident.NonEmpty,
-        @Serializable(with = IdentSerializer::class)
         val target: Ident.NonEmpty
     ) : SourceOp
 
@@ -91,11 +77,8 @@ sealed interface ReformOp {
      * Etterkommere uten egen regel får delvis nøkkel (kun umatchede barnekomponenter), siden det ikke finnes
      * noe entydig sted de kan følge med til. Sinkene avgjør hva det å utgå betyr. Eier kilden.
      */
-    @Serializable
     data class Retire(
-        @Serializable(with = IdentSerializer::class)
         override val source: Ident.NonEmpty,
-        @Serializable(with = IdentSerializer::class)
         val successor: Ident.NonEmpty? = null
     ) : SourceOp
 
@@ -107,11 +90,8 @@ sealed interface ReformOp {
      * må målet finnes fra før eller opprettes med [Create]. Eier kilden, og har en svak (delbar) referanse til
      * målet.
      */
-    @Serializable
     data class RetireTo(
-        @Serializable(with = IdentSerializer::class)
         override val source: Ident.NonEmpty,
-        @Serializable(with = IdentSerializer::class)
         val target: Ident.NonEmpty
     ) : SourceOp
 }

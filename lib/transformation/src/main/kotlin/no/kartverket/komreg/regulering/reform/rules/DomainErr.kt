@@ -78,7 +78,7 @@ sealed interface DomainErr {
 
     /** Veg avledes fra en kilde som ligger under en forelder som utgår, og som derfor bare får delvis nøkkel. */
     data class DeriveFromRetired(val op: ReformOp.Derive, val retire: ReformOp.Retire) : DomainErr {
-        override val ops get() = listOf(op)
+        override val ops get() = listOf(op, retire)
         override val message get() = "Vegen ${op.from} avledes, men ligger under ${retire.source}, som utgår: $op"
         override val hint get() = "Gi vegen en egen regel, for eksempel `move` under `then` til ${retire.source}."
     }

@@ -3,13 +3,12 @@ package no.kartverket.komreg.services
 import io.ktor.server.plugins.NotFoundException
 import no.kartverket.komreg.exceptions.ReguleringAlreadyFinishedException
 import no.kartverket.komreg.exceptions.ReguleringAlreadyRunningException
+import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.repositories.KjoringRepo
 import no.kartverket.komreg.repositories.Kjoringstatus
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.routes.LegacyRegulering
-import no.kartverket.komreg.routes.ReformOpRegulering
 import no.kartverket.komreg.routes.Regulering
-import no.kartverket.komreg.transformation.reform.ReformClaims
 import no.kartverket.komreg.validation.ReguleringValidator
 
 class ReguleringService(
@@ -39,16 +38,8 @@ class ReguleringService(
                     )
                 }
             }
-            is ReformOpRegulering -> {
-                ReformClaims.validate(regulering.ops).onLeft { errs ->
-                    throw IllegalArgumentException(
-                        "Reguleringen er ugyldig" + errs.joinToString(
-                            "\n\t- ",
-                            ":\n\t- ",
-                            transform = { it.message }
-                        ),
-                    )
-                }
+            is ReformSpec -> {
+                // ReformSpec er bare et serialiseringsformat. Den kompileres og valideres når den kjøres.
             }
             else -> throw IllegalStateException("Unexpected regulering type: ${regulering::class.simpleName}")
         }
