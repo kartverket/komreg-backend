@@ -4,12 +4,16 @@ import arrow.core.getOrElse
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.NotFoundException
+import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.ContentTransformationException
+import io.ktor.server.request.receive
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import no.kartverket.komreg.KjoringContextImpl
@@ -28,6 +32,7 @@ import no.kartverket.komreg.transformation.reform.ReformClaimsTransformer
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.sql.SQLException
+import java.util.UUID
 import javax.sql.DataSource
 
 fun Application.kjoringroutes(
@@ -35,6 +40,7 @@ fun Application.kjoringroutes(
     kjoringRepo: KjoringRepo,
     tilbakeføringsstatusRepo: TilbakeføringsstatusRepo,
     reguleringsService: ReguleringService,
+    reguleringRepo: ReguleringRepo,
     komregDataSource: DataSource,
     segmentRegistry: SegmentRegistry,
 ) {
@@ -68,30 +74,36 @@ fun Application.kjoringroutes(
                     }
                     logger.info("Starter transformasjon for regulering: $regId")
 
-                    val kjoringsomskalgjenopptas = kjoringRepo.finnStoppetKjøringForRegulering(regId)
+                    // Låsen i databasen gjør sjekken og opprettelsen/gjenopptakelsen av kjøringen atomisk, også på
+                    // tvers av instanser. Status settes til KJØRER under låsen, før transformasjonen startes.
+                    val startetKjoring = kjoringRepo.medLaasForNyKjoring {
+                        if (kjoringRepo.harAktivKjoring()) {
+                            null
+                        } else {
+                            val stoppetKjoring = kjoringRepo.finnStoppetKjøringForRegulering(regId)
+                            if (stoppetKjoring != null) {
+                                kjoringRepo.setStatusForKjøring(stoppetKjoring.id, Kjoringstatus.KJØRER)
+                                stoppetKjoring.id to true
+                            } else {
+                                val nyKjoringId = kjoringRepo.insertAndRetrieveKjoringId(regId)
+                                    ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                                nyKjoringId to false
+                            }
+                        }
+                    }
 
-                    if (kjoringsomskalgjenopptas != null) {
-                        transformEntities(
-                            reguleringName,
-                            ikrafttredelsesdato,
-                            transformer,
-                            KjoringContextImpl(kjoringsomskalgjenopptas.id, komregDataSource),
-                            transformationRepo,
-                            kjoringRepo,
-                            tilbakeføringsstatusRepo,
-                            false,
-                        )
-                        logger.info("Gjenopptar kjøring med id: ${kjoringsomskalgjenopptas.id}, og regId: $regId")
-                        kjoringRepo.setStatusForKjøring(kjoringsomskalgjenopptas.id, Kjoringstatus.KJØRER)
-
+                    if (startetKjoring == null) {
+                        logger.warn("Avviste kjøring av regId: $regId. En annen kjøring er aktiv eller startes nå")
                         call.respond(
-                            HttpStatusCode.OK,
-                            "Gjenopptar kjøring med id: ${kjoringsomskalgjenopptas.id}, og regId: $regId",
+                            HttpStatusCode.Conflict,
+                            "Kunne ikke starte kjøring for regId: $regId. En annen kjøring er aktiv eller startes nå",
                         )
-                    } else {
-                        val kjoringId = kjoringRepo.insertAndRetrieveKjoringId(regId)
-                            ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                        return@get
+                    }
 
+                    val (kjoringId, gjenopptas) = startetKjoring
+
+                    avbrytKjoringHvisOppsettFeiler(kjoringId, kjoringRepo, logger) {
                         transformEntities(
                             reguleringName,
                             ikrafttredelsesdato,
@@ -100,12 +112,19 @@ fun Application.kjoringroutes(
                             transformationRepo,
                             kjoringRepo,
                             tilbakeføringsstatusRepo,
-                            true,
+                            !gjenopptas,
                         )
-
-                        logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
-                        call.respond(HttpStatusCode.OK, "Starter ny kjøring med id: $kjoringId, og regId: $regId")
                     }
+
+                    val melding = if (gjenopptas) {
+                        "Gjenopptar kjøring med id: $kjoringId, og regId: $regId"
+                    } else {
+                        "Starter ny kjøring med id: $kjoringId, og regId: $regId"
+                    }
+                    logger.info(melding)
+                    call.respond(HttpStatusCode.OK, melding)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     when (e) {
                         is NotFoundException -> {
@@ -131,6 +150,86 @@ fun Application.kjoringroutes(
                 }
             }
         }
+        // Lagrer en ReformSpec og starter en kjøring av den. Spesifikasjonen valideres før den lagres.
+        // Returnerer den lagrede regulerings-id-en hvis kjøringen ikke kunne startes.
+        route("/run") {
+            post {
+                val spec = try {
+                    call.receive<ReformSpec>()
+                } catch (e: Exception) {
+                    val arsak = when (e) {
+                        is BadRequestException -> e.cause?.message ?: e.message
+                        is ContentTransformationException -> e.message
+                        else -> throw e
+                    }
+                    logger.warn("Ugyldig ReformSpec: $arsak")
+                    call.respond(HttpStatusCode.BadRequest, "Ugyldig ReformSpec: $arsak")
+                    return@post
+                }
+
+                val claims = spec.compile(segmentRegistry).getOrElse { feil ->
+                    logger.warn(
+                        "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message }
+                    )
+                    call.respond(HttpStatusCode.UnprocessableEntity,
+                        "Ugyldig ReformSpec" + feil.joinToString("\n\t- ", ":\n\t- ") { it.message })
+                    return@post
+                }
+                val regId = UUID.randomUUID().toString()
+                if (!reguleringRepo.insertReformSpec(regId, spec)) {
+                    call.respond(HttpStatusCode.InternalServerError, "Reform spec could not be created")
+                    return@post
+                }
+                try {
+                    // Låsen i databasen gjør sjekken og opprettelsen av kjøringen atomisk, også på tvers av instanser
+                    val kjoringId = try {
+                        kjoringRepo.medLaasForNyKjoring {
+                            if (kjoringRepo.harAktivKjoring()) {
+                                null
+                            } else {
+                                kjoringRepo.insertAndRetrieveKjoringId(regId)
+                                    ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error("Kunne ikke opprette kjøring for regId: $regId", e)
+                        call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
+                        return@post
+                    }
+                    if (kjoringId == null) {
+                        logger.warn("Avviste ny kjøring. Reguleringen er lagret: $regId")
+                        call.respond(HttpStatusCode.Conflict, IkkeStartetKjoringDTO(regId))
+                        return@post
+                    }
+
+                    avbrytKjoringHvisOppsettFeiler(kjoringId, kjoringRepo, logger) {
+                        transformEntities(
+                            spec.navn,
+                            spec.ikrafttredelse,
+                            ReformClaimsTransformer(claims),
+                            KjoringContextImpl(kjoringId, komregDataSource),
+                            transformationRepo,
+                            kjoringRepo,
+                            tilbakeføringsstatusRepo,
+                            true,
+                        )
+                    }
+
+                    logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
+                    call.respond(HttpStatusCode.OK, StartetKjoringDTO(kjoringId = kjoringId, reguleringId = regId))
+                } catch (e: SQLException) {
+                    logger.error("SQL exception", e)
+                    call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.error("Unexpected exception", e)
+                    call.respond(HttpStatusCode.InternalServerError, IkkeStartetKjoringDTO(regId))
+                }
+            }
+        }
         route("/skjema") {
             post {
                 try {
@@ -141,6 +240,8 @@ fun Application.kjoringroutes(
 
                     logger.info("Mottaker satt til: ${kjoringRepo.hentMottakerSkjema().mottaker}")
                     call.respond(HttpStatusCode.OK, "Mottaker satt til: ${kjoringRepo.hentMottakerSkjema().mottaker}")
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     val msg = "Failed to save Mottaker skjema"
                     logger.error(msg, e)
@@ -151,14 +252,10 @@ fun Application.kjoringroutes(
         route("/is-running"){
             get{
                 try {
-                    val hasActiveKjoring = kjoringRepo.getKjoringer().any {
-                        it.status == Kjoringstatus.KJØRER ||
-                        it.status == Kjoringstatus.STARTET_TILBAKEFØRING ||
-                        it.status == Kjoringstatus.IKKE_TILBAKEFØRT
-                    }
-                    call.respond(HttpStatusCode.OK, hasActiveKjoring)
-                }
-                catch (ex: Exception){
+                    call.respond(HttpStatusCode.OK, kjoringRepo.harAktivKjoring())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (ex: Exception){
                     val msg = "Failed to get is-running status"
                     logger.error(msg, ex)
                     call.respond(HttpStatusCode.InternalServerError, msg)
@@ -171,4 +268,51 @@ fun Application.kjoringroutes(
 @Serializable
 data class MottakerDTO(
     val mottaker: Mottaker
+)
+/**
+ * Kjører [startTransformasjon] (et kall til [transformEntities]) for en kjøring som allerede er satt til KJØRER under
+ * låsen i [KjoringRepo.medLaasForNyKjoring]. Hvis kallet kaster, settes kjøringen til AVBRUTT og unntaket kastes videre.
+ *
+ * Et unntak her betyr at oppsettet feilet før transformasjonen ble startet. [transformEntities] gjør bare oppsett
+ * synkront. Alt arbeid som endrer databasen, som opprettelse av tilbakeføringsstatus og selve transformasjonen, gjøres i
+ * en egen jobb som startes med `CoroutineScope(...).launch` i `runAndWriteTransformations` i TransformationService.kt.
+ * Den jobben er ikke startet når oppsettet feiler. Feil inne i jobben når heller ikke hit, så de håndteres ikke her.
+ *
+ * Uten statusendring ville kjøringen stått som KJØRER for alltid, og [KjoringRepo.harAktivKjoring] ville avvist alle nye
+ * kjøringer, for alle reguleringer.
+ *
+ * For en ny kjøring er ingenting gjort, og et nytt kall til `GET /run/{regId}` starter en ny kjøring. Hvis kjøringen
+ * var STOPPET og skulle gjenopptas, kan tidligere forsøk ha gjort arbeid. Når den settes til AVBRUTT, finner
+ * [KjoringRepo.finnStoppetKjøringForRegulering] den ikke lenger. Et nytt kall til `GET /run/{regId}` starter da en ny
+ * kjøring fra begynnelsen i stedet for å fortsette den gamle. Skal den gamle kjøringen gjenopptas, må den settes
+ * tilbake til STOPPET manuelt.
+ */
+private inline fun avbrytKjoringHvisOppsettFeiler(
+    kjoringId: Int,
+    kjoringRepo: KjoringRepo,
+    logger: Logger,
+    startTransformasjon: () -> Unit,
+) {
+    try {
+        startTransformasjon()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        try {
+            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
+        } catch (revertFeil: Exception) {
+            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
+            e.addSuppressed(revertFeil)
+        }
+        throw e
+    }
+}
+
+@Serializable
+data class IkkeStartetKjoringDTO(val reguleringId: String)
+
+@Serializable
+data class StartetKjoringDTO(
+    val kjoringId: Int,
+    val reguleringId: String,
 )

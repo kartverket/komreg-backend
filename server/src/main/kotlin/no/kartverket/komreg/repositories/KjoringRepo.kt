@@ -6,6 +6,9 @@ import java.sql.Timestamp
 import java.util.Date
 import javax.sql.DataSource
 
+/** Vilkårlig, men fast, nøkkel for advisory lock rundt start av nye kjøringer. */
+private const val NY_KJORING_LAAS = 0x6B6F6D726567L
+
 class KjoringRepo(
     private val dataSource: DataSource,
 ) {
@@ -188,6 +191,43 @@ class KjoringRepo(
         }
 
         return kjoringer
+    }
+
+    fun harAktivKjoring(): Boolean = dataSource.connection.use { connection ->
+        connection.prepareStatement(
+            "SELECT EXISTS (SELECT 1 FROM kjoring WHERE status IN (?, ?, ?))",
+        ).use { statement ->
+            statement.setString(1, Kjoringstatus.KJØRER.toString())
+            statement.setString(2, Kjoringstatus.STARTET_TILBAKEFØRING.toString())
+            statement.setString(3, Kjoringstatus.IKKE_TILBAKEFØRT.toString())
+            statement.executeQuery().use { result -> result.next() && result.getBoolean(1) }
+        }
+    }
+
+    /**
+     * Kjører [block] mens en advisory lock i databasen holdes, slik at bare én instans om gangen kan starte
+     * en ny kjøring. Returnerer `null` uten å kjøre [block] hvis låsen holdes av noen andre.
+     *
+     * Låsen er transaksjonsbundet, og slippes når transaksjonen avsluttes, også hvis connection dør.
+     * [block] bruker egne connections med autocommit, så endringene er synlige for andre før låsen slippes.
+     */
+    fun <T> medLaasForNyKjoring(block: () -> T): T? {
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            try {
+                val laastOk = connection.prepareStatement("SELECT pg_try_advisory_xact_lock(?)").use { statement ->
+                    statement.setLong(1, NY_KJORING_LAAS)
+                    statement.executeQuery().use { result -> result.next() && result.getBoolean(1) }
+                }
+                return if (laastOk) block() else null
+            } finally {
+                // Feil her skal ikke skjule resultatet av block. Låsen slippes uansett når sesjonen avsluttes.
+                runCatching {
+                    connection.rollback()
+                    connection.autoCommit = true
+                }
+            }
+        }
     }
 
     fun getKjoring(kjoringId: Int): Kjoring? {

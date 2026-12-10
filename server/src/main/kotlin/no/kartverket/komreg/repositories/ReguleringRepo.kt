@@ -81,6 +81,24 @@ class ReguleringRepo(
         }
     }
 
+    fun insertReformSpec(id: String, spec: ReformSpec): Boolean {
+        return dataSource.connection.use { connection ->
+            val currentTime = java.sql.Timestamp(System.currentTimeMillis())
+            connection.prepareStatement(
+                "INSERT INTO regulering (id, regulering, ikrafttredelsesdato, opprettet, endret, opprettetav, type) VALUES (?, ?::jsonb, ?, ?, ?, ?, 'REFORM_SPEC')",
+            ).use { statement ->
+                statement.setString(1, id)
+                statement.setString(2, jsonSerializer.encodeToString(ReformSpec.serializer(), spec))
+                statement.setDate(3, Date.valueOf(spec.ikrafttredelse.toJavaLocalDate()))
+                statement.setTimestamp(4, currentTime)
+                statement.setTimestamp(5, currentTime)
+                statement.setString(6, "system")
+
+                statement.executeUpdate() > 0
+            }
+        }
+    }
+
     fun updateRegulering(regulering: LegacyRegulering): Boolean {
         dataSource.connection.use { connection ->
 
