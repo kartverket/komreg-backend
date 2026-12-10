@@ -226,16 +226,26 @@ fun Application.kjoringroutes(
                         return@post
                     }
 
-                    transformEntities(
-                        spec.navn,
-                        spec.ikrafttredelse,
-                        ReformClaimsTransformer(claims),
-                        KjoringContextImpl(kjoringId, komregDataSource),
-                        transformationRepo,
-                        kjoringRepo,
-                        tilbakeføringsstatusRepo,
-                        true,
-                    )
+                    try {
+                        transformEntities(
+                            spec.navn,
+                            spec.ikrafttredelse,
+                            ReformClaimsTransformer(claims),
+                            KjoringContextImpl(kjoringId, komregDataSource),
+                            transformationRepo,
+                            kjoringRepo,
+                            tilbakeføringsstatusRepo,
+                            true,
+                        )
+                    } catch (e: Exception) {
+                        try {
+                            kjoringRepo.setStatusForKjøring(kjoringId, Kjoringstatus.AVBRUTT)
+                        } catch (revertFeil: Exception) {
+                            logger.error("Kunne ikke sette kjøring $kjoringId til AVBRUTT", revertFeil)
+                            e.addSuppressed(revertFeil)
+                        }
+                        throw e
+                    }
 
                     logger.info("Starter ny kjøring med id: $kjoringId, og regId: $regId")
                     call.respond(HttpStatusCode.OK, StartetKjoringDTO(kjoringId = kjoringId, reguleringId = regId))
