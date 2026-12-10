@@ -138,7 +138,7 @@ fun Application.kjoringroutes(
             }
         }
         // Lagrer en ReformSpec og starter en kjøring av den. Spesifikasjonen valideres før den lagres.
-        // Avviser med 409 hvis en annen kjøring er aktiv.
+        // Avviser med 409 med den lagrede regulerings id hvis kjøringen ikke kunne startes.
         route("/run") {
             post {
                 try {
@@ -165,21 +165,25 @@ fun Application.kjoringroutes(
                     }
 
                     val regId = UUID.randomUUID().toString()
+                    if (!reguleringRepo.insertReformSpec(regId, spec)) {
+                        call.respond(HttpStatusCode.InternalServerError, "Reform spec could not be created")
+                        return@post
+                    }
+
                     // Låsen i databasen gjør sjekken og opprettelsen av kjøringen atomisk, også på tvers av instanser
-                    val kjoringId = kjoringRepo.medLaasForNyKjoring {
-                        if (kjoringRepo.harAktivKjoring()) {
-                            null
-                        } else {
-                            if (!reguleringRepo.insertReformSpec(regId, spec)) {
-                                throw SQLException("Kunne ikke lagre regulering for regId: $regId")
-                            }
-                            kjoringRepo.insertAndRetrieveKjoringId(regId)
-                                ?: throw SQLException("Kunne ikke opprette kjøring for regId: $regId")
+                    val kjoringId = try {
+                        kjoringRepo.medLaasForNyKjoring {
+                            if (kjoringRepo.harAktivKjoring()) null else kjoringRepo.insertAndRetrieveKjoringId(regId)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.error("Kunne ikke opprette kjøring for regId: $regId", e)
+                        null
                     }
                     if (kjoringId == null) {
-                        logger.warn("Avviste ny kjøring fordi en annen kjøring er aktiv eller startes")
-                        call.respond(HttpStatusCode.Conflict, "En annen kjøring er allerede aktiv eller startes")
+                        logger.warn("Avviste ny kjøring. Reguleringen er lagret: $regId")
+                        call.respond(HttpStatusCode.Conflict, IkkeStartetKjoringDTO(regId))
                         return@post
                     }
 
@@ -248,9 +252,16 @@ fun Application.kjoringroutes(
 data class MottakerDTO(
     val mottaker: Mottaker
 )
+@Serializable
+sealed interface RunResponse {
+    val reguleringId: String
+}
+
+@Serializable
+data class IkkeStartetKjoringDTO(override val reguleringId: String) : RunResponse
 
 @Serializable
 data class StartetKjoringDTO(
     val kjoringId: Int,
-    val reguleringId: String,
-)
+    override val reguleringId: String,
+) : RunResponse
