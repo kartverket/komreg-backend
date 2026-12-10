@@ -218,7 +218,7 @@ fun Application.kjoringroutes(
                         throw e
                     } catch (e: Exception) {
                         logger.error("Kunne ikke opprette kjøring for regId: $regId", e)
-                        null
+                        throw e
                     }
                     if (kjoringId == null) {
                         logger.warn("Avviste ny kjøring. Reguleringen er lagret: $regId")
