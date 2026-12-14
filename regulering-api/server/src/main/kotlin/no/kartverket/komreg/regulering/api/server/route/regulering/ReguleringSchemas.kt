@@ -111,6 +111,27 @@ internal object ReguleringSchemas {
         """{ "id": 7, "navn": "Kommunereform 2024", "ikrafttredelse": "2024-01-01" }""",
     )
 
+    val startetKjoring = obj(
+        "StartetKjoring",
+        "Svaret fra `server` når kjøringen er startet.",
+        mapOf(
+            "kjoringId" to integer("ID-en til kjøringen i `server`."),
+            "reguleringId" to string("ID-en `server` lagret reguleringen med. Ikke det samme som reformens `id`."),
+        ),
+        listOf("kjoringId", "reguleringId"),
+        """{ "kjoringId": 12, "reguleringId": "3f2b8c1e-6a4d-4e9b-9c2a-1d5e7f8a9b0c" }""",
+    )
+
+    val ikkeStartetKjoring = obj(
+        "IkkeStartetKjoring",
+        "Svaret fra `server` når reguleringen er lagret, men kjøringen ikke kunne startes.",
+        mapOf(
+            "reguleringId" to string("ID-en `server` lagret reguleringen med. Ikke det samme som reformens `id`."),
+        ),
+        listOf("reguleringId"),
+        """{ "reguleringId": "3f2b8c1e-6a4d-4e9b-9c2a-1d5e7f8a9b0c" }""",
+    )
+
     val reformSammendragListe = JsonSchema(
         type = JsonType.ARRAY,
         description = "Alle lagrede reformer, sortert på `id`. Tom når ingen er lagret.",

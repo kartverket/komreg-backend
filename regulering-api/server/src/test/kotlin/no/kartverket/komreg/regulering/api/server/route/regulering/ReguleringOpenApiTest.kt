@@ -78,7 +78,7 @@ class ReguleringOpenApiTest {
                 "delete" to listOf("204", "400", "404"),
             ),
             "/api/reguleringer/{id}/regulering" to mapOf("get" to listOf("200", "400", "404", "422")),
-            "/api/reguleringer/{id}/run" to mapOf("post" to listOf("200", "400", "404", "409", "422", "502")),
+            "/api/reguleringer/{id}/run" to mapOf("post" to listOf("200", "400", "404", "409", "422", "500", "502")),
         )
         val paths = doc.obj("paths")
         expected.forEach { (path, methods) ->
@@ -107,8 +107,16 @@ class ReguleringOpenApiTest {
         assertThat(schemas.keys).containsAtLeast(
             "ReformSpec", "OpSpec", "AdjustOp", "MoveOp", "MergeOp", "SplitOp", "CreateOp", "SourceOpSpec", "PathSpec",
             "KeySpec", "Kind", "KommunePayload", "FylkePayload", "ValideringResultat", "ReformFeil",
-            "OpprettetRegulering", "ReformSammendrag", "Regulering", "TransformasjonDTO",
+            "OpprettetRegulering", "ReformSammendrag", "Regulering", "TransformasjonDTO", "StartetKjoring",
+            "IkkeStartetKjoring",
         )
+
+        val runResponses = paths.obj("/api/reguleringer/{id}/run").obj("post").obj("responses")
+        listOf("200" to "StartetKjoring", "409" to "IkkeStartetKjoring").forEach { (status, schema) ->
+            val ref = runResponses.obj(status).obj("content").obj("application/json").obj("schema")
+                .getValue("\$ref").jsonPrimitive.content
+            assertThat(ref).isEqualTo("#/components/schemas/$schema")
+        }
 
         val unresolved = collectRefs(doc).filter { it.removePrefix("#/components/schemas/") !in schemas.keys }
         assertThat(unresolved).isEmpty()

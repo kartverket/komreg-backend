@@ -299,14 +299,29 @@ internal object ReguleringOpenApi {
         idParameter()
         responses {
             HttpStatusCode.OK {
-                description = "Kjøringen er startet. Svaret har `kjoringId` og `reguleringId` fra `server`."
+                description = "Kjøringen er startet."
+                ContentType.Application.Json { schema = ReguleringSchemas.startetKjoring }
             }
-            ugyldigId()
+            HttpStatusCode.BadRequest {
+                description = "`id` i stien er ikke et heltall (`Ugyldig id`), eller `server` kunne ikke lese specen."
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
             ikkeFunnet()
             HttpStatusCode.Conflict {
                 description = "En annen kjøring pågår. Reguleringen er lagret i `server`, men ikke kjørt."
+                ContentType.Application.Json { schema = ReguleringSchemas.ikkeStartetKjoring }
             }
-            HttpStatusCode.UnprocessableEntity { description = "`server` avviste specen." }
+            HttpStatusCode.UnprocessableEntity {
+                description = "`server` avviste specen. Svaret er feilmeldingen fra `server`."
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
+            HttpStatusCode.InternalServerError {
+                description = """
+                    Feil i `server`. Er reguleringen lagret, er svaret JSON med `reguleringId`; ellers er det tekst.
+                """.trimIndent()
+                ContentType.Application.Json { schema = ReguleringSchemas.ikkeStartetKjoring }
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
             HttpStatusCode.BadGateway {
                 description = "Kunne ikke nå `server`."
                 ContentType.Text.Plain { schema = tekstSchema }
