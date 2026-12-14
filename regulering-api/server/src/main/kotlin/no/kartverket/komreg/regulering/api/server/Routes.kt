@@ -1,5 +1,7 @@
 package no.kartverket.komreg.regulering.api.server
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
 import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.OpenApiInfo
 import io.ktor.server.application.Application
@@ -20,6 +22,7 @@ import no.kartverket.komreg.regulering.api.server.domain.MunicipalityId
 import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
 import no.kartverket.komreg.regulering.api.server.persistence.ReformSpecRepository
 import no.kartverket.komreg.regulering.api.server.service.reform.ReformSpecService
+import no.kartverket.komreg.regulering.api.server.service.kjoring.BackendKlient
 import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
 import no.kartverket.komreg.regulering.reform.format.v1
 import no.kartverket.komreg.regulering.api.server.route.regulering.ReguleringOpenApi
@@ -77,10 +80,15 @@ fun Application.routes(
         }
         val municipalities = matrikkelApiRoutes(deploymentConfig, appJson, numberingScheme)
         val registry = runBlocking { SegmentRegistry.v1(numberingScheme) }
+        val backendHttp = HttpClient(CIO) {
+            engine { requestTimeout = 60_000 }
+        }
+        application.monitor.subscribe(ApplicationStopped) { backendHttp.close() }
         reguleringer(
             appJson,
             reforms,
             ReformSpecService(registry, municipalities, municipalities.withoutCoatOfArms),
+            BackendKlient(backendHttp, deploymentConfig.property("app.backend.url").getString(), appJson),
         )
     }
 }
