@@ -1,5 +1,3 @@
-import org.apache.tools.ant.filters.ReplaceTokens
-
 plugins {
     id("komreg.kotlin-common")
     id("komreg.docker-context")
@@ -126,6 +124,7 @@ dependencies {
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.mockk)
     testImplementation(libs.kotest.runner)
+    testImplementation(libs.ktor.server.test.host)
 
     integrationTestImplementation(libs.testcontainers.core)
     integrationTestImplementation(libs.testcontainers.postgresql)

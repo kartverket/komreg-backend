@@ -147,7 +147,7 @@ fun Application.module() {
     }
     kjoringroutes(
         transformationRepo, kjoringRepo, tilbakeføringsstatusRepo,
-        reguleringService, komregDbPool, segmentRegistry
+        reguleringService, reguleringsRepo, komregDbPool, segmentRegistry
     )
 
     stedsnavnRoutes(reguleringsRepo, kjoringRepo, transformationRepo, segmentRegistry)
