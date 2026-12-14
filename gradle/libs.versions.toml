@@ -1,5 +1,5 @@
 [versions]
-flywayVersion = "13.13.0"
+flywayVersion = "13.14.0"
 junit = "6.1.3"
 kotest = "5.9.1"
 kotlin = "2.4.21"
@@ -15,7 +15,7 @@ testcontainers = "2.0.5"
 jooq = "3.21.10" # Se dev.monosoul.jooq.RecommendedVersions fra gradle plugin
 opentelemetry-instrumentation = "2.34.0-alpha"
 slf4j = "2.0.20"
-apache-cxf = "4.2.4"
+apache-cxf = "4.2.5"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
@@ -84,7 +84,7 @@ dotenv-kotlin = { module = "io.github.cdimascio:dotenv-kotlin", version = "6.5.1
 
 matrikkel-komreg = { module = "no.statkart.matrikkel:matrikkel-komreg", version = "local-2026.06.09-06.13-0c04280" }
 
-opentelemetry-bom-alpha = { module = "io.opentelemetry:opentelemetry-bom-alpha", version = "1.68.0-alpha" }
+opentelemetry-bom-alpha = { module = "io.opentelemetry:opentelemetry-bom-alpha", version = "1.69.0-alpha" }
 opentelemetry-sdk-core = { module = "io.opentelemetry:opentelemetry-sdk" }
 opentelemetry-sdk-extension-autoconfigure = { module = "io.opentelemetry:opentelemetry-sdk-extension-autoconfigure" }
 opentelemetry-exporter-otlp = { module = "io.opentelemetry:opentelemetry-exporter-otlp" }
@@ -98,7 +98,7 @@ spatialk-geojson-jvm = { module = "org.maplibre.spatialk:geojson-jvm", version =
 jts-core = { module = "org.locationtech.jts:jts-core", version = "1.20.0" }
 
 jakarta-ee-bom = { module = "jakarta.platform:jakarta.jakartaee-bom", version = "11.0.0" }
-jakarta-xml-bind-api = { module = "jakarta.xml.bind:jakarta.xml.bind-api", version = "4.0.5" }
+jakarta-xml-bind-api = { module = "jakarta.xml.bind:jakarta.xml.bind-api", version = "4.0.6" }
 jakarta-xml-ws-api = { module = "jakarta.xml.ws:jakarta.xml.ws-api", version = "4.0.3" }
 jakarta-xml-ws-tools = { module = "com.sun.xml.ws:jaxws-tools", version = "4.0.5" }
 # Bruk samme versjon som jakarta-xml-ws-tools' slf4j-api
