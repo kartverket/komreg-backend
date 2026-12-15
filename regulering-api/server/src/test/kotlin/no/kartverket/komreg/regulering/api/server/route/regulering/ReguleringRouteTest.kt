@@ -6,6 +6,8 @@ import assertk.assertions.containsExactly
 import assertk.assertions.isEmpty
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEmpty
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -19,7 +21,10 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.routing
+import io.ktor.server.routing.post as postRoute
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.runBlocking
@@ -38,6 +43,7 @@ import no.kartverket.komreg.core.domain.Koordinatsystem
 import no.kartverket.komreg.integration.spi.KommuneService
 import no.kartverket.komreg.regulering.api.server.persistence.ReformSammendrag
 import no.kartverket.komreg.regulering.api.server.persistence.ReformSpecRepository
+import no.kartverket.komreg.regulering.api.server.service.kjoring.BackendKlient
 import no.kartverket.komreg.regulering.api.server.service.reform.ReformSpecService
 import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
@@ -80,10 +86,30 @@ class ReguleringRouteTest {
         kommuneService,
     )
 
+    /** Specene backend har mottatt på `POST /run`. */
+    private val backendMottatt = mutableListOf<JsonElement>()
+    private var backendStatus = HttpStatusCode.OK
+    private var nedeBackend: BackendKlient? = null
+
     private fun test(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+        externalServices {
+            hosts("http://backend") {
+                routing {
+                    postRoute("/run") {
+                        backendMottatt += json.parseToJsonElement(call.receiveText())
+                        call.respondText(
+                            """{"kjoringId":1,"reguleringId":"abc"}""",
+                            ContentType.Application.Json,
+                            backendStatus,
+                        )
+                    }
+                }
+            }
+        }
+        val backend = nedeBackend ?: BackendKlient(client, "http://backend", json)
         application {
             install(ContentNegotiation) { json(json) }
-            routing { reguleringer(json, repository, service) }
+            routing { reguleringer(json, repository, service, backend) }
         }
         block()
     }
@@ -277,5 +303,40 @@ class ReguleringRouteTest {
         assertThat(client.delete("/api/reguleringer/$id").status).isEqualTo(HttpStatusCode.NoContent)
         assertThat(client.get("/api/reguleringer/$id").status).isEqualTo(HttpStatusCode.NotFound)
         assertThat(client.delete("/api/reguleringer/$id").status).isEqualTo(HttpStatusCode.NotFound)
+    }
+
+    @Test
+    fun `run sender den lagrede specen til backend og gir svaret videre`() = test {
+        val id = post("/api/reguleringer", valid).jsonBody().jsonObject.field("id")
+
+        val response = client.post("/api/reguleringer/$id/run")
+
+        assertThat(response.status).isEqualTo(HttpStatusCode.OK)
+        assertThat(response.jsonBody().jsonObject.field("kjoringId")).isEqualTo("1")
+        assertThat(backendMottatt).containsExactly(client.get("/api/reguleringer/$id").jsonBody())
+    }
+
+    @Test
+    fun `run gir statusen fra backend videre`() = test {
+        backendStatus = HttpStatusCode.Conflict
+        val id = post("/api/reguleringer", valid).jsonBody().jsonObject.field("id")
+
+        assertThat(client.post("/api/reguleringer/$id/run").status).isEqualTo(HttpStatusCode.Conflict)
+    }
+
+    @Test
+    fun `run gir 404 for ukjent reform uten å kalle backend`() = test {
+        assertThat(client.post("/api/reguleringer/999/run").status).isEqualTo(HttpStatusCode.NotFound)
+        assertThat(backendMottatt).isEmpty()
+    }
+
+    @Test
+    fun `run gir 502 når backend ikke svarer`() = HttpClient(CIO).use { http ->
+        nedeBackend = BackendKlient(http, "http://localhost:1", json)
+        test {
+            val id = post("/api/reguleringer", valid).jsonBody().jsonObject.field("id")
+
+            assertThat(client.post("/api/reguleringer/$id/run").status).isEqualTo(HttpStatusCode.BadGateway)
+        }
     }
 }

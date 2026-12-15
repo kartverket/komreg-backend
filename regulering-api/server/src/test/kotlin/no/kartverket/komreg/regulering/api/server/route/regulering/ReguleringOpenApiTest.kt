@@ -26,6 +26,7 @@ import no.kartverket.komreg.core.domain.Kommune
 import no.kartverket.komreg.integration.spi.KommuneService
 import no.kartverket.komreg.regulering.api.server.openApiDocs
 import no.kartverket.komreg.regulering.api.server.persistence.ReformSpecRepository
+import no.kartverket.komreg.regulering.api.server.service.kjoring.BackendKlient
 import no.kartverket.komreg.regulering.api.server.service.reform.ReformSpecService
 import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
@@ -62,7 +63,8 @@ class ReguleringOpenApiTest {
 
     @Test
     fun `openapi-dokumentet beskriver alle endepunktene og skjemaene`() = testApplication {
-        application { routing { reguleringer(Json, repository, service); openApiDocs() } }
+        val backend = BackendKlient(client, "http://backend", Json)
+        application { routing { reguleringer(Json, repository, service, backend); openApiDocs() } }
         val response = client.get("/openapi/openapi.json")
         assertThat(response.status).isEqualTo(HttpStatusCode.OK)
         val doc = Json.parseToJsonElement(response.bodyAsText()).jsonObject
@@ -76,6 +78,7 @@ class ReguleringOpenApiTest {
                 "delete" to listOf("204", "400", "404"),
             ),
             "/api/reguleringer/{id}/regulering" to mapOf("get" to listOf("200", "400", "404", "422")),
+            "/api/reguleringer/{id}/run" to mapOf("post" to listOf("200", "400", "404", "409", "422", "500", "502")),
         )
         val paths = doc.obj("paths")
         expected.forEach { (path, methods) ->
@@ -84,8 +87,9 @@ class ReguleringOpenApiTest {
                 assertThat(operation.getValue("summary").jsonPrimitive.content).isNotEmpty()
                 assertThat(operation.obj("responses").keys).containsAtLeast(*statuses.toTypedArray())
                 assertThat(operation.getValue("tags")).isEqualTo(JsonArray(listOf(JsonPrimitive("Reguleringer"))))
+                val sendsSpec = method != "get" && method != "delete" && !path.endsWith("/run")
                 if (path.contains("{id}")) {
-                    if (method == "post" || method == "put") {
+                    if (sendsSpec) {
                         assertThat(operation.getValue("parameters").jsonArray.map { it.jsonObject["name"] })
                             .containsExactly(JsonPrimitive("id"), JsonPrimitive("relaxValidation"))
                     } else {
@@ -93,7 +97,7 @@ class ReguleringOpenApiTest {
                             .containsExactly(JsonPrimitive("id"))
                     }
                 }
-                if (method != "get" && method != "delete") {
+                if (sendsSpec) {
                     assertThat(operation["requestBody"]).isNotNull()
                 }
             }
@@ -103,8 +107,16 @@ class ReguleringOpenApiTest {
         assertThat(schemas.keys).containsAtLeast(
             "ReformSpec", "OpSpec", "AdjustOp", "MoveOp", "MergeOp", "SplitOp", "CreateOp", "SourceOpSpec", "PathSpec",
             "KeySpec", "Kind", "KommunePayload", "FylkePayload", "ValideringResultat", "ReformFeil",
-            "OpprettetRegulering", "ReformSammendrag", "Regulering", "TransformasjonDTO",
+            "OpprettetRegulering", "ReformSammendrag", "Regulering", "TransformasjonDTO", "StartetKjoring",
+            "IkkeStartetKjoring",
         )
+
+        val runResponses = paths.obj("/api/reguleringer/{id}/run").obj("post").obj("responses")
+        listOf("200" to "StartetKjoring", "409" to "IkkeStartetKjoring").forEach { (status, schema) ->
+            val ref = runResponses.obj(status).obj("content").obj("application/json").obj("schema")
+                .getValue("\$ref").jsonPrimitive.content
+            assertThat(ref).isEqualTo("#/components/schemas/$schema")
+        }
 
         val unresolved = collectRefs(doc).filter { it.removePrefix("#/components/schemas/") !in schemas.keys }
         assertThat(unresolved).isEmpty()

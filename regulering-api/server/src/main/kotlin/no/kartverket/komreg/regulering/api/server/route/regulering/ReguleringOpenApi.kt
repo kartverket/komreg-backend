@@ -287,4 +287,45 @@ internal object ReguleringOpenApi {
             ugyldigSpec("Reformen er ikke lenger gyldig, eller kan ikke uttrykkes som en regulering (steget `bro`).")
         }
     }
+
+    val run: RouteOperationFunction = operasjon(
+        summary = "Kjør en reform",
+        description = """
+            Sender den lagrede reformen til `POST /run` i `server`, som lagrer den og starter en kjøring. Specen
+            valideres ikke her. Svaret fra `server` sendes videre uendret, så andre statuskoder enn de som er beskrevet
+            her kan forekomme.
+        """.trimIndent(),
+    ) {
+        idParameter()
+        responses {
+            HttpStatusCode.OK {
+                description = "Kjøringen er startet."
+                ContentType.Application.Json { schema = ReguleringSchemas.startetKjoring }
+            }
+            HttpStatusCode.BadRequest {
+                description = "`id` i stien er ikke et heltall (`Ugyldig id`), eller `server` kunne ikke lese specen."
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
+            ikkeFunnet()
+            HttpStatusCode.Conflict {
+                description = "En annen kjøring pågår. Reguleringen er lagret i `server`, men ikke kjørt."
+                ContentType.Application.Json { schema = ReguleringSchemas.ikkeStartetKjoring }
+            }
+            HttpStatusCode.UnprocessableEntity {
+                description = "`server` avviste specen. Svaret er feilmeldingen fra `server`."
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
+            HttpStatusCode.InternalServerError {
+                description = """
+                    Feil i `server`. Er reguleringen lagret, er svaret JSON med `reguleringId`; ellers er det tekst.
+                """.trimIndent()
+                ContentType.Application.Json { schema = ReguleringSchemas.ikkeStartetKjoring }
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
+            HttpStatusCode.BadGateway {
+                description = "Kunne ikke nå `server`."
+                ContentType.Text.Plain { schema = tekstSchema }
+            }
+        }
+    }
 }
