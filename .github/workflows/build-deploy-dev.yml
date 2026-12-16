@@ -89,6 +89,7 @@ jobs:
         with:
           image_url: ${{ needs.build.outputs.image_url}}
           disable_severity_check: true
+          trivy_category: trivy-komreg-backend
 
   deploy-dev:
       needs: [ build ]
