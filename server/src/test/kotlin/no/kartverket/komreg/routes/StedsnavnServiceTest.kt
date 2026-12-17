@@ -3,9 +3,16 @@ package no.kartverket.komreg.routes
 import io.kotest.core.spec.style.AnnotationSpec
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.Json
+import no.kartverket.komreg.core.domain.Id
+import no.kartverket.komreg.integration.spi.Entity
+import no.kartverket.komreg.integration.spi.Ident
+import no.kartverket.komreg.integration.spi.Transformation
 import no.kartverket.komreg.regulering.reform.domain.type.NumberingScheme
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
@@ -17,6 +24,8 @@ import no.kartverket.komreg.repositories.Mottaker
 import no.kartverket.komreg.repositories.ReguleringRepo
 import no.kartverket.komreg.repositories.TransformationRepo
 import no.kartverket.komreg.services.StedsnavnService
+import no.kartverket.komreg.services.medUendredeKilder
+import no.statkart.matrikkel.komreg.model.Matrikkeltyper
 import java.io.StringWriter
 import java.util.Date
 import kotlin.test.assertContains
@@ -131,6 +140,31 @@ class StedsnavnServiceTest : AnnotationSpec() {
         val feil = assertFailsWith<IllegalStateException> { parameterfil(regulering) }
         assertContains(feil.message!!, "Ugyldig regulering")
     }
+
+    @Test
+    fun `utskilt veg gir identitetsrad for kilden som står uendret`() {
+        val kilde = veg(571123530)
+        val utskilt = Transformation(Id(Matrikkeltyper.Veg, 6518719274), kilde, Ident.Empty)
+
+        assertEquals(
+            listOf(utskilt, Transformation(kilde.id, kilde, kilde.ident)),
+            runBlocking { flowOf(utskilt).medUendredeKilder().toList() },
+        )
+    }
+
+    @Test
+    fun `kilde med egen rad og rader uten avledning endres ikke`() {
+        val kilde = veg(1)
+        val rader = listOf(
+            Transformation(Id(Matrikkeltyper.Veg, 2), kilde, Ident.Empty),
+            Transformation(kilde.id, kilde, null),
+            Transformation(veg(3).id, veg(3), null),
+        )
+
+        assertEquals(rader, runBlocking { rader.asFlow().medUendredeKilder().toList() })
+    }
+
+    private fun veg(id: Long) = Entity(Id(Matrikkeltyper.Veg, id), Ident.Empty)
 
     private fun parameterfil(regulering: Regulering): List<String> = runBlocking {
         every { reguleringRepo.getReguleringById("regId") } returns regulering

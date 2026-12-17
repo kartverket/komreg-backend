@@ -4,17 +4,22 @@ import arrow.core.getOrElse
 import com.typesafe.config.Config
 import com.typesafe.config.ConfigFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import no.kartverket.komreg.core.KrAppBootContext
 import no.kartverket.komreg.core.domain.Fylkesdata
 import no.kartverket.komreg.core.domain.Fylkesnummer
+import no.kartverket.komreg.core.domain.Id
 import no.kartverket.komreg.core.domain.Kommunedata
 import no.kartverket.komreg.core.domain.Kommunenummer
 import no.kartverket.komreg.core.domain.verdi
 import no.kartverket.komreg.env
+import no.kartverket.komreg.integration.spi.Entity
 import no.kartverket.komreg.integration.spi.Ident
 import no.kartverket.komreg.integration.spi.Payload
+import no.kartverket.komreg.integration.spi.Transformation
 import no.kartverket.komreg.logger
 import no.kartverket.komreg.regulering.reform.format.ReformSpec
 import no.kartverket.komreg.regulering.reform.format.SegmentRegistry
@@ -151,7 +156,7 @@ class StedsnavnService(
             }
         }
 
-        val flow = transformationRepo.readTransformationFromDatabase(kjoringId, "Veg")
+        val flow = transformationRepo.readTransformationFromDatabase(kjoringId, "Veg").medUendredeKilder()
 
         return { writer ->
             ssrJson(contextForMottaker, flow, writer)
@@ -164,6 +169,39 @@ class StedsnavnService(
             return "ENV_MISSING"
         }
         return env[v]
+    }
+}
+
+/**
+ * Legger til en identitetsrad (samme ID, uendret nøkkel) for hver kilde som det er avledet en ny entitet fra,
+ * men som ikke har egen rad.
+ *
+ * Problemet: Ved utskilling av en veg (`create` med `derivedFrom` fra en veg uten egen node) består kildevegen
+ * uendret. Transformasjonen inneholder da bare raden for den nye vegen (ny ID, med kildevegen som
+ * `sourceEntity`). Kildevegen har ingen egen rad, fordi den ikke endres. `ssrJson` (i matrikkel-komreg) utleder
+ * hendelsene fra radene, gruppert på veg-ID. En kilde med én rad til en annen ID tolkes som at kilden er flyttet
+ * til den nye vegen («enkle»). En utskilling («utskillinger») gjenkjennes bare når kilden også har en rad til seg
+ * selv. Uten identitetsraden får SSR derfor beskjed om at den gamle vegen er erstattet av den nye, selv om begge
+ * finnes etter reformen.
+ *
+ * Raden legges til her, og ikke i transformasjonen, fordi sinkene ville tolket den som en endring av kilden.
+ * Veg-sinken ville for eksempel skrevet en oppdatering i veghistorikken og endringsloggen for en veg som ikke er
+ * endret. Radene gjelder derfor bare for stedsnavn-JSON-en.
+ */
+internal fun Flow<Transformation>.medUendredeKilder(): Flow<Transformation> = flow {
+    val kilderMedEgenRad = HashSet<Id>()
+    val avledetFra = LinkedHashMap<Id, Entity>()
+    collect { t ->
+        val kilde = t.sourceEntity
+        when {
+            kilde == null -> {}
+            kilde.id == t.id -> kilderMedEgenRad += kilde.id
+            else -> avledetFra.putIfAbsent(kilde.id, kilde)
+        }
+        emit(t)
+    }
+    avledetFra.filterKeys { it !in kilderMedEgenRad }.values.forEach { kilde ->
+        emit(Transformation(id = kilde.id, sourceEntity = kilde, transformedIdent = kilde.ident))
     }
 }
 
