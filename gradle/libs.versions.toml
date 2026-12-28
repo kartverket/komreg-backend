@@ -84,7 +84,7 @@ dotenv-kotlin = { module = "io.github.cdimascio:dotenv-kotlin", version = "6.6.0
 
 matrikkel-komreg = { module = "no.statkart.matrikkel:matrikkel-komreg", version = "local-2026.06.09-06.13-0c04280" }
 
-opentelemetry-bom-alpha = { module = "io.opentelemetry:opentelemetry-bom-alpha", version = "1.69.1-alpha" }
+opentelemetry-bom-alpha = { module = "io.opentelemetry:opentelemetry-bom-alpha", version = "1.68.0-alpha" }
 opentelemetry-sdk-core = { module = "io.opentelemetry:opentelemetry-sdk" }
 opentelemetry-sdk-extension-autoconfigure = { module = "io.opentelemetry:opentelemetry-sdk-extension-autoconfigure" }
 opentelemetry-exporter-otlp = { module = "io.opentelemetry:opentelemetry-exporter-otlp" }
